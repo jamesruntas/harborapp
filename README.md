@@ -128,12 +128,15 @@ Privacy angle: the app never connects to Google. User retrieves their own data, 
 
 | Component | Technology |
 |---|---|
-| Framework | Swift + SwiftUI |
-| Photo browser | Custom SwiftUI |
-| Media player | AVPlayer |
-| File sync | Custom HTTPS — `POST /api/upload` on server |
-| Remote access | Tailscale (tsnet on server side, Tailscale app removed from iOS path) |
-| Background sync | Background App Refresh / URLSession background tasks |
+| Framework | Expo (React Native) |
+| Photo browser | Custom React Native (FlatList / FlashList) |
+| Media player | `react-native-video` |
+| File sync | Custom HTTPS — `POST /api/upload` on server (foreground only) |
+| Remote access | Tailscale on iPhone (same account as server) for remote; plain HTTP on LAN |
+| Distribution | Expo Go (free, no Apple Developer account needed) |
+| Build (if needed) | EAS Build — cloud Mac, no local Mac required |
+
+**Why Expo instead of Swift:** development is on Windows. Xcode is macOS-only. Expo Go allows instant testing on a real iPhone over WiFi with no Mac, no build step, no Apple Developer account. Background upload is deferred — upload runs while the app is open, which is sufficient for Phase 2.
 
 ### Licence Note
 Immich (AGPL) and Jellyfin (GPL) are deliberately **not bundled** — native replacements avoid licence complications for commercial use. All components in the proposed stack are commercially compatible.
@@ -152,11 +155,10 @@ Default recommendation is both:
 
 **Cloud backup (Backblaze B2):** deferred to Phase 3 as optional community plugin. Reintroduces subscription and cloud dependency — contradicts core premise for most users.
 
-### iOS Remote Access — No Tailscale App Required
-The final iOS app will **not** require Tailscale installed on the iPhone:
-- **LAN (same WiFi):** server binds `0.0.0.0`, iOS app uses plain HTTP with `NSAllowsLocalNetworking`
-- **Remote:** tsnet runs inside the server process; iOS app connects via the tsnet Tailscale IP — no Tailscale app on the phone needed
-- Native apps can use plain HTTP on LAN; self-signed cert complexity only applies to browser-based access (not pursued)
+### iOS Remote Access
+- **LAN (same WiFi):** server binds `0.0.0.0:4242`, Expo app uses plain HTTP — React Native allows local network HTTP without TLS
+- **Remote:** Tailscale installed on iPhone (same account as server). tsnet on server side means no router config needed. iPhone connects via the server's Tailscale IP.
+- Phase 3 goal: remove Tailscale app requirement via Tailscale Funnel or alternative relay.
 
 ### Google vs iCloud Positioning
 
@@ -184,7 +186,7 @@ Pre-build validation before writing production code. All critical items done.
 
 **Homelab tasks**
 - [x] Go + Wails hello-world — window opens, React renders, hot reload works
-- [x] ExifTool → SQLite core loop — indexing `C:\PhoneMedia`, DB rows confirmed
+- [x] ExifTool → SQLite core loop — indexing phone media folder, DB rows confirmed
 - [x] tsnet proof of concept — server authenticates to Tailscale, reachable at `http://harbor/` with no router config
 - [ ] Tailscale direct connection — fix relay via UDP port 41641 *(non-blocking, deferred)*
 
@@ -259,25 +261,25 @@ Pre-build validation before writing production code. All critical items done.
 
 ---
 
-### Phase 2 — iOS App *(next)*
+### Phase 2 — iOS App *(in progress)*
 
 **Success criterion:** user views home photo library and streams a movie from mobile data.
 
 #### Server — iOS Readiness
-- [ ] LAN access — bind `0.0.0.0`, firewall rule, `NSAllowsLocalNetworking` HTTP (no TLS needed for native app)
-- [ ] QR code pairing endpoint — `GET /api/pairing` returns `{url, token}` for the iOS app to scan and configure itself
-- [ ] Auth token displayed in Settings for manual entry fallback
+- [x] LAN access — server binds `0.0.0.0:4242`, Windows Firewall rule in place, plain HTTP (no TLS needed for native app)
+- [x] `GET /api/pairing` — returns `{lan_url, tailscale_url, token}` for QR pairing on first launch
+- [x] Auth token displayed in Settings (copy button) for manual entry fallback
+- [x] Path traversal fix on `POST /api/upload` — `filepath.Base()` applied to client-supplied filename
+- [x] API documented in `API.md`
 
 #### iOS App
-- [ ] Xcode project setup, Swift + SwiftUI
-- [ ] QR code scanner on first launch → store server URL + token
-- [ ] Photo library browser (SwiftUI grid, same month-bucketed layout)
-- [ ] Video player (AVPlayer)
-- [ ] Photo upload iOS → Windows via `POST /api/upload`
-- [ ] Background upload (URLSession background task)
-- [ ] Upload queue with retry logic
-- [ ] Progress indicators
-- [ ] Movie browser + AVPlayer streaming
+- [ ] Expo project setup (React Native, TypeScript)
+- [ ] QR code scanner on first launch → store server URL + token in SecureStore
+- [ ] Photo library browser (FlashList grid, month-bucketed layout)
+- [ ] Video player (`react-native-video`, range-request streaming)
+- [ ] Photo upload iOS → Windows via `POST /api/upload` (foreground, while app is open)
+- [ ] Upload progress indicator
+- [ ] Movie browser + video streaming
 
 ---
 
@@ -328,8 +330,8 @@ harbor\                          ← Wails UI binary (Go 1.23)
 │   └── wailsjs\go\main\
 │       ├── App.js               ← Wails JS bindings (hand-maintained)
 │       └── App.d.ts
-└── server\                      ← Go server binary (Go 1.26.1)
-    ├── main.go                  ← Starts local 127.0.0.1:4242 listener + tsnet remote listener
+├── server\                      ← Go server binary (Go 1.26.1)
+    ├── main.go                  ← Starts local 0.0.0.0:4242 listener + tsnet remote listener
     ├── db.go                    ← SQLite init (media + movies tables)
     ├── settings.go              ← Settings struct, load/save settings.json
     ├── indexer.go               ← ExifTool integration, filepath.Walk, DB inserts
@@ -342,6 +344,18 @@ harbor\                          ← Wails UI binary (Go 1.23)
     ├── api.go                   ← HTTP handlers, AuthMiddleware, job state
     ├── paths.go                 ← AppData directory resolution
     └── go.mod                   ← Separate module: harbor/server (Go 1.26.1 + tsnet)
+└── harbor-ios\                  ← Expo (React Native) iOS app
+    ├── app\
+    │   ├── (tabs)\
+    │   │   ├── index.tsx        ← Photo browser tab
+    │   │   ├── movies.tsx       ← Movies tab
+    │   │   └── upload.tsx       ← Upload tab
+    │   └── pairing.tsx          ← First-launch QR pairing screen
+    ├── components\
+    │   ├── HarborClient.ts      ← API wrapper (fetch + Bearer token, LAN/Tailscale fallback)
+    │   └── MediaGrid.tsx        ← Reusable photo/video grid
+    ├── app.json
+    └── package.json
 ```
 
 **AppData (`%AppData%\Roaming\Harbor\`)**
@@ -362,7 +376,7 @@ Wails UI (harbor.exe)
     │  app.go spawns server.exe as child process on startup
     │  app.go kills server.exe on Wails window close
     │
-    ↓ HTTP on 127.0.0.1:4242
+    ↓ HTTP on 0.0.0.0:4242
 server.exe
     │
     ├── GET  /api/media?year=N&month=N&offset=N  → paginated JSON, filtered by date
@@ -384,6 +398,7 @@ server.exe
     ├── POST /api/takeout/confirm                 → approve preview, begin file copy
     ├── POST /api/takeout/cancel                  → cancel at preview, clean up temp files
     ├── POST /api/upload                          → receive single file from iOS (multipart), index immediately
+    ├── GET  /api/pairing                         → {lan_url, tailscale_url, token} for QR pairing
     ├── GET  /api/backup/drives                   → list drive roots on this machine
     ├── GET  /api/backup/status                   → {status, last_backup_at, error}
     └── POST /api/backup/start                    → run Robocopy media_folder → backup_dest
@@ -421,8 +436,8 @@ http://harbor/                      → same API, auth via Bearer token header
 ```json
 {
   "media_folder": "C:\\PhoneMedia",
-  "movies_folder": "F:\\Movies & TV",
-  "backup_dest": "F:\\iPhone-Media-Backup",
+  "movies_folder": "D:\\Movies",
+  "backup_dest": "E:\\Backup",
   "tools_dir": "",
   "api_token": "<32-char hex, generated on first run>"
 }
@@ -457,8 +472,8 @@ CREATE TABLE IF NOT EXISTS movies (
 
 ```powershell
 # Terminal 1 — build and start the server
-$env:HARBOR_TOOLS = "C:\Users\James\HarborTools"
-$env:HARBOR_NO_TSNET = "1"   # skip Tailscale auth in dev
+$env:HARBOR_TOOLS = "C:\path\to\HarborTools"   # folder containing exiftool.exe, ffmpeg.exe, gpth.exe
+$env:HARBOR_NO_TSNET = "1"                      # skip Tailscale auth in dev
 cd server
 go build -o server.exe .
 .\server.exe
@@ -466,6 +481,11 @@ go build -o server.exe .
 # Terminal 2 — run the Wails UI (hot-reloads React on save)
 cd ..
 wails dev
+
+# Terminal 3 — run the iOS app dev server (Expo)
+cd harbor-ios
+npx expo start
+# → scan QR code with Expo Go on iPhone (iPhone and PC must be on same WiFi)
 ```
 
 After changing server code: rebuild `server.exe` and restart it (Wails dev picks up automatically via its own process).
@@ -487,10 +507,10 @@ After changing `app.go` or `main.go`: `wails dev` recompiles Go automatically.
 | FFmpeg | BtbN LGPL static build |
 | GPTH | Latest release — `gpth.exe` in `HarborTools\` |
 | TDM-GCC | Latest — required for go-sqlite3 CGO compilation |
-| Project path | `C:\Users\James\harbor` |
-| AppData path | `C:\Users\James\AppData\Roaming\Harbor\` |
-| Media folder | `C:\PhoneMedia` |
-| Movies folder | `F:\Movies_TV\...` |
+| Project path | `%USERPROFILE%\harbor` |
+| AppData path | `%APPDATA%\Harbor\` |
+| Media folder | configured via Settings (e.g. `C:\PhoneMedia`) |
+| Movies folder | configured via Settings (e.g. `D:\Movies`) |
 | tsnet hostname | `harbor` (reachable at `http://harbor/` on Tailscale) |
 
 ### Go Module Dependencies
@@ -530,7 +550,7 @@ tailscale.com/tsnet               — Embedded Tailscale node
 
 - **Movie thumbnail reliability** *(known issue)* — FFmpeg first-frame extraction is reliable for MP4/MOV but fails silently on some MKV files. Fix: probe with `-ss 00:00:05` offset, retry on failure.
 
-- **File watcher is non-recursive** — watches the top-level media folder only. Subdirectories added after startup are not watched. Assumption: `C:\PhoneMedia` is flat (Syncthing default layout).
+- **File watcher is non-recursive** — watches the top-level media folder only. Subdirectories added after startup are not watched. Assumption: media folder is flat (Syncthing default layout).
 
 - **Snapchat filenames** — iOS saves Snapchat videos with colons in filenames (reserved on Windows). Must sanitise at ingestion *(not yet implemented)*.
 
@@ -546,25 +566,25 @@ tailscale.com/tsnet               — Embedded Tailscale node
 
 Phase 1 Windows core is functionally complete. The installer is the only remaining Phase 1 item, but it is **not blocking iOS development** — dev builds can run directly.
 
-### Before starting iOS app (light touch — 1–2 hours)
+### Server — iOS Readiness ✅ Complete
 
-1. **LAN binding** — change server `localAddr` from `127.0.0.1:4242` to `0.0.0.0:4242` and add Windows Firewall rule for port 4242. Required so the iOS app can reach the server on the same WiFi network.
+All server-side prerequisites are done. iOS app development can begin.
 
-2. **QR pairing endpoint** — add `GET /api/pairing` returning `{url, token}`. The iOS app scans this QR on first launch to configure itself. No browser UI needed — just the JSON endpoint and a QR image endpoint.
+### iOS App (Phase 2)
 
-### iOS app work (Phase 2)
+1. **Xcode project** — Swift + SwiftUI, target iOS 16+. New repo.
 
-3. **Xcode project** — Swift + SwiftUI, target iOS 16+.
+2. **QR scanner + pairing flow** — first-launch screen scans QR code shown on desktop (encoding `GET /api/pairing` response), stores `lan_url`, `tailscale_url`, and `api_token` in Keychain. No hardcoded network configuration.
 
-4. **QR scanner + pairing flow** — first-launch screen, scan QR, store `serverURL` + `apiToken` in Keychain.
+3. **Photo browser** — `GET /api/media` + `GET /api/thumbnail/{id}`, SwiftUI LazyVGrid, month sidebar matching desktop layout.
 
-5. **Photo browser** — `GET /api/media` + `GET /api/thumbnail/{id}`, SwiftUI LazyVGrid, month sidebar.
+4. **Full-size view + video player** — AVPlayer, `GET /api/stream/{id}` with range requests for seeking.
 
-6. **Video player** — AVPlayer, `GET /api/stream/{id}` with range request.
+5. **Upload** — `POST /api/upload` multipart, background URLSession task, upload queue with retry.
 
-7. **Upload** — `POST /api/upload` multipart, background URLSession task.
+6. **Movies tab** — `GET /api/movies` + AVPlayer streaming.
 
-8. **Movies tab** — `GET /api/movies` + AVPlayer streaming.
+7. **SSE live updates** — `GET /api/events` for real-time sync status.
 
 ### Deferred (not blocking iOS)
 

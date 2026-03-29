@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "Harbor",
+    "slug": "harbor-ios",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "harbor",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.harbor.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Used to scan the QR code shown in Harbor on your PC.",
+        "NSPhotoLibraryUsageDescription": "Used to upload photos and videos to your Harbor server.",
+        "NSLocalNetworkUsageDescription": "Harbor connects to your PC on your local WiFi network."
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Used to scan the Harbor pairing QR code."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Used to upload photos and videos to your Harbor server.",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": true
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

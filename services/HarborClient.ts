@@ -64,15 +64,6 @@ export async function loadCredentials(): Promise<PairingData | null> {
   return { lan_url, tailscale_url: tailscale_url ?? "", token };
 }
 
-export async function clearCredentials(): Promise<void> {
-  await Promise.all([
-    SecureStore.deleteItemAsync(LAN_URL_KEY),
-    SecureStore.deleteItemAsync(TAILSCALE_URL_KEY),
-    SecureStore.deleteItemAsync(TOKEN_KEY),
-  ]);
-  forgetAccess();
-}
-
 // ── Connection: LAN first, Tailscale fallback ───────────────────────────────
 
 // Where to reach the server right now, and the headers every request needs.

@@ -12,7 +12,12 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
-import { saveCredentials, PairingData } from "@/services/HarborClient";
+import {
+  findServer,
+  saveCredentials,
+  PairingData,
+  UnauthorizedError,
+} from "@/services/HarborClient";
 
 type Mode = "qr" | "manual";
 
@@ -31,10 +36,18 @@ export default function PairingScreen() {
   async function handlePairing(data: PairingData) {
     setLoading(true);
     try {
+      await findServer(data);
       await saveCredentials(data);
-      router.replace("/(tabs)/");
-    } catch {
-      Alert.alert("Error", "Failed to save credentials. Please try again.");
+      router.replace("/(tabs)");
+    } catch (e) {
+      if (e instanceof UnauthorizedError) {
+        Alert.alert("Wrong token", "Harbor didn't accept that API token. Copy it again from Settings on your PC.");
+      } else {
+        Alert.alert(
+          "Can't reach Harbor",
+          "Check that Harbor is open on your PC and that both devices are on the same Wi-Fi."
+        );
+      }
       setScanned(false);
     } finally {
       setLoading(false);

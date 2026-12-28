@@ -14,12 +14,15 @@ import { FlashList } from "@shopify/flash-list";
 import {
   getMedia,
   getMonths,
-  thumbnailUrl,
-  streamUrl,
+  getAccess,
+  thumbnailSource,
+  previewSource,
+  streamSource,
+  Access,
   MediaItem,
   MonthBucket,
 } from "@/services/HarborClient";
-import Video from "react-native-video";
+import VideoPlayer from "@/components/VideoPlayer";
 
 const SCREEN_WIDTH = Dimensions.get("window").width;
 const COLUMNS = 3;
@@ -40,8 +43,7 @@ export default function PhotosTab() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [viewer, setViewer] = useState<MediaItem | null>(null);
-  const [viewerUrl, setViewerUrl] = useState("");
-  const [thumbUrls, setThumbUrls] = useState<Record<number, string>>({});
+  const [access, setAccess] = useState<Access | null>(null);
 
   useEffect(() => {
     getMonths()
@@ -61,14 +63,7 @@ export default function PhotosTab() {
       setTotal(res.total);
       const next = replace ? res.items : [...items, ...res.items];
       setItems(next);
-      // Resolve thumbnail URLs
-      const urls: Record<number, string> = {};
-      await Promise.all(
-        res.items.map(async (item) => {
-          urls[item.id] = await thumbnailUrl(item.id);
-        })
-      );
-      setThumbUrls((prev) => ({ ...prev, ...urls }));
+      setAccess(await getAccess());
       setError("");
     } catch (e: any) {
       setError(e.message ?? "Failed to load photos");
@@ -86,13 +81,18 @@ export default function PhotosTab() {
   }, []);
 
   async function openViewer(item: MediaItem) {
-    setViewer(item);
-    setViewerUrl(await streamUrl(item.id));
+    // Check the address again: the phone may have left Wi-Fi since the grid loaded.
+    try {
+      setAccess(await getAccess());
+      setViewer(item);
+    } catch (e: any) {
+      setError(e.message ?? "Server unreachable");
+    }
   }
 
   function loadMore() {
     if (loadingMore || items.length >= total) return;
-    loadMore && loadMedia(items.length, selectedMonth, false);
+    loadMedia(items.length, selectedMonth, false);
   }
 
   const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -104,7 +104,6 @@ export default function PhotosTab() {
         <FlashList
           data={[null, ...months]}
           horizontal
-          estimatedItemSize={60}
           keyExtractor={(item, i) => (item ? `${item.year}-${item.month}` : "all")}
           renderItem={({ item }) => {
             const active = item
@@ -139,7 +138,7 @@ export default function PhotosTab() {
         <FlashList
           data={items}
           numColumns={COLUMNS}
-          estimatedItemSize={THUMB_SIZE}
+          extraData={access}
           keyExtractor={(item) => String(item.id)}
           onEndReached={loadMore}
           onEndReachedThreshold={0.5}
@@ -149,9 +148,9 @@ export default function PhotosTab() {
           renderItem={({ item }) => (
             <TouchableOpacity onPress={() => openViewer(item)}>
               <View style={{ width: THUMB_SIZE, height: THUMB_SIZE }}>
-                {thumbUrls[item.id] ? (
+                {access ? (
                   <Image
-                    source={{ uri: thumbUrls[item.id] }}
+                    source={thumbnailSource(access, item.id)}
                     style={{ width: THUMB_SIZE, height: THUMB_SIZE }}
                   />
                 ) : (
@@ -174,17 +173,15 @@ export default function PhotosTab() {
           <TouchableOpacity style={styles.viewerClose} onPress={() => setViewer(null)}>
             <Text style={styles.viewerCloseText}>✕</Text>
           </TouchableOpacity>
-          {viewer && viewerUrl ? (
+          {viewer && access ? (
             isVideo(viewer.filename) ? (
-              <Video
-                source={{ uri: viewerUrl }}
+              <VideoPlayer
+                source={streamSource(access, viewer.id)}
                 style={styles.viewerMedia}
-                controls
-                resizeMode="contain"
               />
             ) : (
               <Image
-                source={{ uri: viewerUrl }}
+                source={previewSource(access, viewer.id)}
                 style={styles.viewerMedia}
                 resizeMode="contain"
               />

@@ -95,7 +95,7 @@ Privacy angle: the app never connects to Google. User retrieves their own data, 
 |---|---|
 | Framework | Expo (React Native) |
 | Photo browser | Custom React Native (FlatList / FlashList) |
-| Media player | `react-native-video` |
+| Media player | `expo-video` (included in Expo Go) |
 | File sync | Custom HTTPS — `POST /api/upload` on server (foreground only) |
 | Remote access | Tailscale on iPhone (same account as server) for remote; plain HTTP on LAN |
 | Distribution | Expo Go (free, no Apple Developer account needed) |
@@ -241,7 +241,7 @@ Pre-build validation before writing production code. All critical items done.
 - [ ] Expo project setup (React Native, TypeScript)
 - [ ] QR code scanner on first launch → store server URL + token in SecureStore
 - [ ] Photo library browser (FlashList grid, month-bucketed layout)
-- [ ] Video player (`react-native-video`, range-request streaming)
+- [ ] Video player (`expo-video`, range-request streaming)
 - [ ] Photo upload iOS → Windows via `POST /api/upload` (foreground, while app is open)
 - [ ] Upload progress indicator
 - [ ] Movie browser + video streaming
@@ -329,6 +329,7 @@ harbor.db              ← SQLite database
 settings.json          ← User settings (media_folder, backup_dest, api_token, ...)
 backup_state.json      ← Last successful backup timestamp
 thumbnails\            ← 200px JPEG thumbnails keyed by media DB id
+previews\              ← 2048px JPEG previews, made when a photo is first opened
 movie-thumbnails\      ← 200px JPEG thumbnails keyed by movies DB id
 tsnet-state\           ← Tailscale auth state (persisted across restarts)
 ```
@@ -351,6 +352,7 @@ server.exe
     ├── GET  /api/events                          → SSE stream (new-file, index-done, movies-done, backup-done)
     ├── GET  /api/stream/{id}                     → original file, range-request support
     ├── GET  /api/thumbnail/{id}                  → 200px JPEG
+    ├── GET  /api/preview/{id}                    → JPEG up to 2048px for full-screen viewing
     ├── GET  /api/movies?offset=N                 → paginated movie list
     ├── POST /api/movies/index                    → scan movies_folder, background job
     ├── GET  /api/movies/index/status             → {status, indexed, error}
@@ -510,11 +512,21 @@ tailscale.com/tsnet               — Embedded Tailscale node
 
 - **Robocopy /E not /MIR** — `/MIR` mirrors deletions and will delete files from the backup that were removed from source. Always `/E`.
 
-- **FFmpeg HEIC thumbnailing** — use `-filter_complex "[0:v:0]scale=200:-1[out]" -map "[out]"` instead of `-vf "scale=200:-1"`. Selects first video stream explicitly; works universally across JPEG, PNG, HEIC, MP4, MOV.
+- **FFmpeg HEIC thumbnailing** — iPhone HEICs are a grid of 512px tiles. Use `-filter_complex "[0:g:0]scale=200:-1[out]" -map "[out]"` to get the whole picture; `[0:v:0]` gives only the top-left tile. Other formats have no stream group and use `[0:v:0]`. Needs a recent FFmpeg build.
+
+- **HEIC in the desktop viewer** — WebView2 cannot display HEIC, so the lightbox shows `/api/preview/{id}` instead of the original.
+
+- **Expo Go runs one SDK version** — the App Store version only opens projects on its own SDK (58 as of December 2026). When it moves on, upgrade with `npx expo install expo@latest --fix`. Only add native libraries that Expo Go includes.
+
+- **MKV movies don't play on iPhone** — the iOS player doesn't support MKV, so the app shows a message instead. They would need converting on the server.
 
 - **Movie thumbnail reliability** *(known issue)* — FFmpeg first-frame extraction is reliable for MP4/MOV but fails silently on some MKV files. Fix: probe with `-ss 00:00:05` offset, retry on failure.
 
-- **File watcher is non-recursive** — watches the top-level media folder only. Subdirectories added after startup are not watched. Assumption: media folder is flat (Syncthing default layout).
+- **File watcher covers subfolders** — every folder under the media folder is watched, including ones created later. Folders starting with `.` (such as Syncthing's `.stversions`) are ignored. Files that arrive while Harbor is closed are only picked up by the Index button.
+
+- **Empty files are hidden** — 0-byte files are left on disk but kept out of the library. They appear once they have content.
+
+- **server.exe must be stripped** — TDM-GCC's debug sections make Windows reject the binary as "not a valid Win32 application". `server\cgo_windows.go` strips them on every build.
 
 - **Snapchat filenames** — iOS saves Snapchat videos with colons in filenames (reserved on Windows). Must sanitise at ingestion *(not yet implemented)*.
 

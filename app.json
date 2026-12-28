@@ -6,7 +6,6 @@
     "orientation": "portrait",
     "scheme": "harbor",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.harbor.app",
@@ -32,7 +31,9 @@
           "savePhotosPermission": false,
           "isAccessMediaLocationEnabled": true
         }
-      ]
+      ],
+      "expo-status-bar",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true

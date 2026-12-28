@@ -18,8 +18,14 @@ export default function RootLayout() {
   useEffect(() => {
     if (!ready) return;
     const inPairing = segments[0] === "pairing";
-    if (!paired && !inPairing) router.replace("/pairing");
-    if (paired && inPairing) router.replace("/(tabs)/");
+    if (paired && inPairing) router.replace("/(tabs)");
+    if (!paired && !inPairing) {
+      // The pairing screen may have just saved credentials, so check again.
+      loadCredentials().then((creds) => {
+        if (creds) setPaired(true);
+        else router.replace("/pairing");
+      });
+    }
   }, [ready, paired, segments]);
 
   return (

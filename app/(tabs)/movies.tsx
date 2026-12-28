@@ -12,11 +12,14 @@ import {
 import { FlashList } from "@shopify/flash-list";
 import {
   getMovies,
-  movieThumbnailUrl,
-  movieStreamUrl,
+  getAccess,
+  movieThumbnailSource,
+  movieStreamSource,
+  Access,
+  MediaSource,
   MovieItem,
 } from "@/services/HarborClient";
-import Video from "react-native-video";
+import VideoPlayer from "@/components/VideoPlayer";
 
 export default function MoviesTab() {
   const [items, setItems] = useState<MovieItem[]>([]);
@@ -24,8 +27,8 @@ export default function MoviesTab() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-  const [thumbUrls, setThumbUrls] = useState<Record<number, string>>({});
-  const [playing, setPlaying] = useState<{ item: MovieItem; url: string } | null>(null);
+  const [access, setAccess] = useState<Access | null>(null);
+  const [playing, setPlaying] = useState<{ item: MovieItem; source: MediaSource } | null>(null);
 
   useEffect(() => {
     loadMovies(0, true);
@@ -38,13 +41,7 @@ export default function MoviesTab() {
       setTotal(res.total);
       const next = replace ? res.items : [...items, ...res.items];
       setItems(next);
-      const urls: Record<number, string> = {};
-      await Promise.all(
-        res.items.map(async (item) => {
-          urls[item.id] = await movieThumbnailUrl(item.id);
-        })
-      );
-      setThumbUrls((prev) => ({ ...prev, ...urls }));
+      setAccess(await getAccess());
       setError("");
     } catch (e: any) {
       setError(e.message ?? "Failed to load movies");
@@ -55,8 +52,11 @@ export default function MoviesTab() {
   }
 
   async function openMovie(item: MovieItem) {
-    const url = await movieStreamUrl(item.id);
-    setPlaying({ item, url });
+    try {
+      setPlaying({ item, source: movieStreamSource(await getAccess(), item.id) });
+    } catch (e: any) {
+      setError(e.message ?? "Server unreachable");
+    }
   }
 
   function formatSize(bytes: number) {
@@ -82,7 +82,7 @@ export default function MoviesTab() {
       ) : (
         <FlashList
           data={items}
-          estimatedItemSize={80}
+          extraData={access}
           keyExtractor={(item) => String(item.id)}
           onEndReached={() => {
             if (!loadingMore && items.length < total) loadMovies(items.length, false);
@@ -94,8 +94,8 @@ export default function MoviesTab() {
           renderItem={({ item }) => (
             <TouchableOpacity style={styles.row} onPress={() => openMovie(item)}>
               <View style={styles.thumb}>
-                {thumbUrls[item.id] ? (
-                  <Image source={{ uri: thumbUrls[item.id] }} style={styles.thumbImg} />
+                {access ? (
+                  <Image source={movieThumbnailSource(access, item.id)} style={styles.thumbImg} />
                 ) : (
                   <View style={[styles.thumbImg, styles.thumbPlaceholder]} />
                 )}
@@ -120,12 +120,7 @@ export default function MoviesTab() {
             <Text style={styles.playerCloseText}>✕  {playing?.item.filename.replace(/\.[^.]+$/, "")}</Text>
           </TouchableOpacity>
           {playing && (
-            <Video
-              source={{ uri: playing.url }}
-              style={styles.video}
-              controls
-              resizeMode="contain"
-            />
+            <VideoPlayer source={playing.source} style={styles.video} />
           )}
         </View>
       </Modal>

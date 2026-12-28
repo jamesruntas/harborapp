@@ -51,6 +51,7 @@ export async function saveCredentials(data: PairingData): Promise<void> {
   await SecureStore.setItemAsync(LAN_URL_KEY, data.lan_url);
   await SecureStore.setItemAsync(TAILSCALE_URL_KEY, data.tailscale_url);
   await SecureStore.setItemAsync(TOKEN_KEY, data.token);
+  forgetAccess();
 }
 
 export async function loadCredentials(): Promise<PairingData | null> {
@@ -69,9 +70,35 @@ export async function clearCredentials(): Promise<void> {
     SecureStore.deleteItemAsync(TAILSCALE_URL_KEY),
     SecureStore.deleteItemAsync(TOKEN_KEY),
   ]);
+  forgetAccess();
 }
 
-// ── Core fetch with LAN-first, Tailscale fallback ───────────────────────────
+// ── Connection: LAN first, Tailscale fallback ───────────────────────────────
+
+// Where to reach the server right now, and the headers every request needs.
+// The server only accepts the token as a header, never in the URL.
+export type Access = {
+  baseUrl: string;
+  headers: { Authorization: string };
+};
+
+export class UnauthorizedError extends Error {
+  constructor() {
+    super("Harbor did not accept the API token");
+  }
+}
+
+// How long a working address is trusted before checking again, so the app
+// notices when the phone leaves or rejoins home Wi-Fi.
+const ACCESS_TTL_MS = 30_000;
+
+let cached: { access: Access; checkedAt: number } | null = null;
+let pending: Promise<Access> | null = null;
+
+function forgetAccess() {
+  cached = null;
+  pending = null;
+}
 
 async function fetchWithTimeout(
   url: string,
@@ -87,32 +114,61 @@ async function fetchWithTimeout(
   }
 }
 
-async function harborFetch(
-  path: string,
-  options: RequestInit = {}
-): Promise<Response> {
-  const creds = await loadCredentials();
-  if (!creds) throw new Error("Not paired");
-
-  const headers = {
-    ...options.headers,
-    Authorization: `Bearer ${creds.token}`,
-  };
-
-  // Try LAN first
-  try {
-    const res = await fetchWithTimeout(
-      `${creds.lan_url}${path}`,
-      { ...options, headers },
-      REQUEST_TIMEOUT_MS
-    );
-    return res;
-  } catch {
-    // LAN unreachable — fall back to Tailscale
+// Tries each address with a small request and returns the first that answers.
+export async function findServer(creds: PairingData): Promise<Access> {
+  const headers = { Authorization: `Bearer ${creds.token}` };
+  let unauthorized = false;
+  for (const baseUrl of [creds.lan_url, creds.tailscale_url]) {
+    if (!baseUrl) continue;
+    try {
+      const res = await fetchWithTimeout(
+        `${baseUrl}/api/index/status`,
+        { headers },
+        REQUEST_TIMEOUT_MS
+      );
+      if (res.ok) return { baseUrl, headers };
+      if (res.status === 401) unauthorized = true;
+    } catch {
+      // Unreachable — try the next address
+    }
   }
+  if (unauthorized) throw new UnauthorizedError();
+  throw new Error("Server unreachable");
+}
 
-  if (!creds.tailscale_url) throw new Error("Server unreachable");
-  return fetch(`${creds.tailscale_url}${path}`, { ...options, headers });
+export async function getAccess(): Promise<Access> {
+  if (cached && Date.now() - cached.checkedAt < ACCESS_TTL_MS) return cached.access;
+  if (!pending) {
+    const lookup: Promise<Access> = (async () => {
+      const creds = await loadCredentials();
+      if (!creds) throw new Error("Not paired");
+      return findServer(creds);
+    })();
+    pending = lookup;
+    lookup
+      .then((access) => {
+        if (pending === lookup) cached = { access, checkedAt: Date.now() };
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (pending === lookup) pending = null;
+      });
+  }
+  return pending;
+}
+
+async function harborGet(path: string): Promise<Response> {
+  const get = async () => {
+    const { baseUrl, headers } = await getAccess();
+    return fetchWithTimeout(`${baseUrl}${path}`, { headers }, REQUEST_TIMEOUT_MS);
+  };
+  try {
+    return await get();
+  } catch {
+    // The network may have changed since the address was checked — look again once.
+    forgetAccess();
+    return get();
+  }
 }
 
 // ── API methods ──────────────────────────────────────────────────────────────
@@ -122,7 +178,7 @@ export async function getMedia(
   month = 0,
   offset = 0
 ): Promise<MediaResponse> {
-  const res = await harborFetch(
+  const res = await harborGet(
     `/api/media?year=${year}&month=${month}&offset=${offset}`
   );
   if (!res.ok) throw new Error(`getMedia failed: ${res.status}`);
@@ -130,13 +186,13 @@ export async function getMedia(
 }
 
 export async function getMonths(): Promise<MonthBucket[]> {
-  const res = await harborFetch("/api/months");
+  const res = await harborGet("/api/months");
   if (!res.ok) throw new Error(`getMonths failed: ${res.status}`);
   return res.json();
 }
 
 export async function getMovies(offset = 0): Promise<MovieResponse> {
-  const res = await harborFetch(`/api/movies?offset=${offset}`);
+  const res = await harborGet(`/api/movies?offset=${offset}`);
   if (!res.ok) throw new Error(`getMovies failed: ${res.status}`);
   return res.json();
 }
@@ -148,34 +204,33 @@ export async function uploadFile(
 ): Promise<{ id: number; filename: string }> {
   const body = new FormData();
   body.append("file", { uri, name: filename, type: mimeType } as any);
-  const res = await harborFetch("/api/upload", { method: "POST", body });
+  // No timeout or retry: large videos take a while, and resending one the server
+  // already received would store it twice.
+  const { baseUrl, headers } = await getAccess();
+  const res = await fetch(`${baseUrl}/api/upload`, { method: "POST", headers, body });
   if (!res.ok) throw new Error(`upload failed: ${res.status}`);
   return res.json();
 }
 
-// Returns a fully-qualified URL for use directly in <Image> or Video sources.
-// These bypass harborFetch because React Native image/video components
-// handle the HTTP request themselves.
-export async function thumbnailUrl(id: number): Promise<string> {
-  const creds = await loadCredentials();
-  if (!creds) throw new Error("Not paired");
-  return `${creds.lan_url}/api/thumbnail/${id}?token=${creds.token}`;
+// Sources for <Image> and <Video>, which make their own HTTP requests.
+export type MediaSource = { uri: string; headers: { Authorization: string } };
+
+function source({ baseUrl, headers }: Access, path: string): MediaSource {
+  return { uri: `${baseUrl}${path}`, headers };
 }
 
-export async function streamUrl(id: number): Promise<string> {
-  const creds = await loadCredentials();
-  if (!creds) throw new Error("Not paired");
-  return `${creds.lan_url}/api/stream/${id}?token=${creds.token}`;
-}
+export const thumbnailSource = (access: Access, id: number) =>
+  source(access, `/api/thumbnail/${id}`);
 
-export async function movieThumbnailUrl(id: number): Promise<string> {
-  const creds = await loadCredentials();
-  if (!creds) throw new Error("Not paired");
-  return `${creds.lan_url}/api/movies/thumbnail/${id}?token=${creds.token}`;
-}
+// Screen-sized JPEG of a photo — much smaller than the original.
+export const previewSource = (access: Access, id: number) =>
+  source(access, `/api/preview/${id}`);
 
-export async function movieStreamUrl(id: number): Promise<string> {
-  const creds = await loadCredentials();
-  if (!creds) throw new Error("Not paired");
-  return `${creds.lan_url}/api/movies/stream/${id}?token=${creds.token}`;
-}
+export const streamSource = (access: Access, id: number) =>
+  source(access, `/api/stream/${id}`);
+
+export const movieThumbnailSource = (access: Access, id: number) =>
+  source(access, `/api/movies/thumbnail/${id}`);
+
+export const movieStreamSource = (access: Access, id: number) =>
+  source(access, `/api/movies/stream/${id}`);

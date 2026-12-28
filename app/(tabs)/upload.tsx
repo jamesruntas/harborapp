@@ -10,7 +10,7 @@ import {
   Alert,
   Image,
 } from "react-native";
-import * as MediaLibrary from "expo-media-library";
+import * as MediaLibrary from "expo-media-library/legacy";
 import { uploadFile } from "@/services/HarborClient";
 
 type UploadItem = {

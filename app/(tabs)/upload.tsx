@@ -1,140 +1,116 @@
-import { useState } from "react";
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  SafeAreaView,
-  FlatList,
   ActivityIndicator,
   Alert,
-  Image,
+  FlatList,
+  Linking,
+  SafeAreaView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from "react-native";
-import * as MediaLibrary from "expo-media-library/legacy";
-import { uploadFile } from "@/services/HarborClient";
+import { recheckEverything, startUploads, useUploadState, type UploadState } from "@/services/uploader";
 
-type UploadItem = {
-  asset: MediaLibrary.Asset;
-  status: "pending" | "uploading" | "done" | "error";
-  error?: string;
-};
+function summary(s: UploadState): { title: string; detail: string } {
+  switch (s.phase) {
+    case "idle":
+    case "checking":
+      return { title: "Looking for new photos…", detail: "Comparing your camera roll with Harbor." };
+    case "uploading":
+      return {
+        title: `Uploading ${Math.min(s.done + s.failed.length + 1, s.total)} of ${s.total}`,
+        detail: "Keep Harbor open until this is finished.",
+      };
+    case "waiting":
+      return { title: "Upload is waiting", detail: `${s.message}\nHarbor tries again every 30 seconds.` };
+    case "noPermission":
+      return {
+        title: "No access to your photos",
+        detail: "Allow access to all photos in Settings so Harbor can upload them.",
+      };
+    case "done":
+      return s.failed.length > 0
+        ? { title: `${s.failed.length} not uploaded`, detail: "Harbor tries these again the next time you open the app." }
+        : { title: "Everything is on your PC", detail: s.uploaded > 0 ? `${s.uploaded} uploaded just now.` : "Nothing new to upload." };
+  }
+}
 
 export default function UploadTab() {
-  const [permission, requestPermission] = MediaLibrary.usePermissions();
-  const [queue, setQueue] = useState<UploadItem[]>([]);
-  const [running, setRunning] = useState(false);
+  const s = useUploadState();
+  const busy = s.phase === "idle" || s.phase === "checking" || s.phase === "uploading";
+  const { title, detail } = summary(s);
+  const progress = s.total > 0 ? (s.done + s.failed.length + s.sent) / s.total : 0;
 
-  async function pickPhotos() {
-    if (!permission?.granted) {
-      const { granted } = await requestPermission();
-      if (!granted) return;
-    }
-    const { assets } = await MediaLibrary.getAssetsAsync({
-      mediaType: ["photo", "video"],
-      first: 50,
-      sortBy: MediaLibrary.SortBy.creationTime,
-    });
-    setQueue(assets.map((asset) => ({ asset, status: "pending" })));
+  function confirmRecheck() {
+    Alert.alert(
+      "Compare everything again?",
+      "Harbor uploads any photo that is missing on your PC, including ones you deleted there.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Compare", onPress: () => void recheckEverything() },
+      ]
+    );
   }
-
-  async function startUpload() {
-    if (running) return;
-    setRunning(true);
-    for (let i = 0; i < queue.length; i++) {
-      if (queue[i].status === "done") continue;
-      setQueue((prev) =>
-        prev.map((item, idx) => (idx === i ? { ...item, status: "uploading" } : item))
-      );
-      try {
-        const asset = queue[i].asset;
-        const info = await MediaLibrary.getAssetInfoAsync(asset);
-        const uri = info.localUri ?? asset.uri;
-        const filename = asset.filename;
-        const mimeType = asset.mediaType === "video" ? "video/mp4" : "image/jpeg";
-        await uploadFile(uri, filename, mimeType);
-        setQueue((prev) =>
-          prev.map((item, idx) => (idx === i ? { ...item, status: "done" } : item))
-        );
-      } catch (e: any) {
-        setQueue((prev) =>
-          prev.map((item, idx) =>
-            idx === i ? { ...item, status: "error", error: e.message } : item
-          )
-        );
-      }
-    }
-    setRunning(false);
-  }
-
-  const pending = queue.filter((i) => i.status === "pending" || i.status === "error").length;
-  const done = queue.filter((i) => i.status === "done").length;
 
   return (
     <SafeAreaView style={styles.container}>
       <Text style={styles.screenTitle}>Upload</Text>
 
-      {queue.length === 0 ? (
-        <View style={styles.centered}>
-          {!permission?.granted ? (
-            <>
-              <Text style={styles.hint}>Photo library access is needed to upload.</Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
-                <Text style={styles.primaryBtnText}>Allow Access</Text>
-              </TouchableOpacity>
-            </>
-          ) : (
-            <>
-              <Text style={styles.hint}>Select photos and videos to upload to Harbor.</Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={pickPhotos}>
-                <Text style={styles.primaryBtnText}>Select Photos</Text>
-              </TouchableOpacity>
-            </>
-          )}
+      <View style={styles.card}>
+        <View style={styles.titleRow}>
+          <Text style={styles.title}>{title}</Text>
+          {busy && <ActivityIndicator color="#888" />}
         </View>
-      ) : (
-        <>
-          <View style={styles.summary}>
-            <Text style={styles.summaryText}>
-              {done}/{queue.length} uploaded
-            </Text>
-            <View style={styles.summaryActions}>
-              <TouchableOpacity onPress={pickPhotos} style={styles.secondaryBtn}>
-                <Text style={styles.secondaryBtnText}>Change</Text>
-              </TouchableOpacity>
-              {pending > 0 && (
-                <TouchableOpacity
-                  onPress={startUpload}
-                  style={[styles.primaryBtn, running && styles.btnDisabled]}
-                  disabled={running}
-                >
-                  {running ? (
-                    <ActivityIndicator color="#fff" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Upload {pending}</Text>
-                  )}
-                </TouchableOpacity>
-              )}
+        {s.phase === "uploading" && (
+          <>
+            <View style={styles.track}>
+              <View style={[styles.fill, { width: `${Math.min(progress, 1) * 100}%` }]} />
             </View>
-          </View>
+            <Text style={styles.detail} numberOfLines={1}>
+              {s.current ? `${s.current} · ${Math.round(s.sent * 100)}%` : "Getting the next photo…"}
+            </Text>
+          </>
+        )}
+        <Text style={styles.detail}>{detail}</Text>
+        {s.limited && (
+          <Text style={styles.detail}>
+            Harbor can only see the photos you selected. Allow all photos in Settings to upload everything.
+          </Text>
+        )}
+        {s.skipped > 0 && (
+          <Text style={styles.detail}>
+            {s.skipped} left out: Snapchat chat media, or a file type Harbor can't show.
+          </Text>
+        )}
 
-          <FlatList
-            data={queue}
-            keyExtractor={(item) => item.asset.id}
-            renderItem={({ item }) => (
-              <View style={styles.queueRow}>
-                <Image source={{ uri: item.asset.uri }} style={styles.queueThumb} />
-                <Text style={styles.queueFilename} numberOfLines={1}>
-                  {item.asset.filename}
-                </Text>
-                <Text style={styles.queueStatus}>
-                  {item.status === "done" && "✓"}
-                  {item.status === "uploading" && "..."}
-                  {item.status === "error" && "✗"}
-                </Text>
-              </View>
-            )}
-          />
-        </>
+        {(s.phase === "noPermission" || s.limited) && (
+          <TouchableOpacity style={styles.button} onPress={() => void Linking.openSettings()}>
+            <Text style={styles.buttonText}>Open Settings</Text>
+          </TouchableOpacity>
+        )}
+        {(s.phase === "waiting" || s.phase === "done") && (
+          <TouchableOpacity style={styles.button} onPress={() => void startUploads()}>
+            <Text style={styles.buttonText}>{s.phase === "waiting" ? "Try now" : "Check for new photos"}</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      <FlatList
+        style={styles.list}
+        data={s.failed}
+        keyExtractor={(_, i) => String(i)}
+        renderItem={({ item }) => (
+          <View style={styles.failure}>
+            <Text style={styles.failureName} numberOfLines={1}>{item.name}</Text>
+            <Text style={styles.detail}>{item.reason}</Text>
+          </View>
+        )}
+      />
+
+      {!busy && s.phase !== "noPermission" && (
+        <TouchableOpacity style={styles.link} onPress={confirmRecheck}>
+          <Text style={styles.linkText}>Compare everything again</Text>
+        </TouchableOpacity>
       )}
     </SafeAreaView>
   );
@@ -143,41 +119,17 @@ export default function UploadTab() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#000" },
   screenTitle: { color: "#fff", fontSize: 22, fontWeight: "700", padding: 16, paddingBottom: 8 },
-  centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
-  hint: { color: "#888", textAlign: "center", marginBottom: 20, fontSize: 15 },
-  primaryBtn: {
-    backgroundColor: "#007AFF",
-    borderRadius: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    alignItems: "center",
-  },
-  primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  btnDisabled: { opacity: 0.5 },
-  secondaryBtn: {
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: "#1c1c1e",
-    marginRight: 8,
-  },
-  secondaryBtnText: { color: "#fff", fontSize: 15 },
-  summary: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-  },
-  summaryText: { color: "#888", fontSize: 14 },
-  summaryActions: { flexDirection: "row", alignItems: "center" },
-  queueRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
-  queueThumb: { width: 44, height: 44, borderRadius: 6, marginRight: 12 },
-  queueFilename: { flex: 1, color: "#fff", fontSize: 14 },
-  queueStatus: { color: "#888", fontSize: 16, marginLeft: 8, width: 20, textAlign: "center" },
+  card: { backgroundColor: "#1c1c1e", borderRadius: 14, marginHorizontal: 16, padding: 16, gap: 10 },
+  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  title: { color: "#fff", fontSize: 17, fontWeight: "600", flexShrink: 1 },
+  detail: { color: "#999", fontSize: 14, lineHeight: 20 },
+  track: { height: 6, borderRadius: 3, backgroundColor: "#3a3a3c", overflow: "hidden" },
+  fill: { height: 6, borderRadius: 3, backgroundColor: "#007AFF" },
+  button: { backgroundColor: "#007AFF", borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 4 },
+  buttonText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+  list: { flex: 1, marginTop: 8 },
+  failure: { paddingHorizontal: 16, paddingVertical: 8 },
+  failureName: { color: "#fff", fontSize: 14 },
+  link: { padding: 16, alignItems: "center" },
+  linkText: { color: "#007AFF", fontSize: 15 },
 });

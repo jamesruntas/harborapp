@@ -222,7 +222,7 @@ Pre-build validation before writing production code. All critical items done.
 - [ ] First-run onboarding wizard
 
 #### iOS Upload Receiver *(pulled forward)*
-- [x] `POST /api/upload` — receives single file from iOS app, saves to `media_folder`, indexes immediately, returns `{id, filename, status}`
+- [x] `POST /api/upload/check` and `POST /api/upload` — tells the phone what is missing, then stores each file once (`server/upload.go`)
 
 ---
 
@@ -242,8 +242,8 @@ Pre-build validation before writing production code. All critical items done.
 - [ ] QR code scanner on first launch → store server URL + token in SecureStore
 - [ ] Photo library browser (FlashList grid, month-bucketed layout)
 - [ ] Video player (`expo-video`, range-request streaming)
-- [ ] Photo upload iOS → Windows via `POST /api/upload` (foreground, while app is open)
-- [ ] Upload progress indicator
+- [x] Automatic upload of everything new while the app is open, on home Wi-Fi only (`services/uploader.ts`)
+- [x] Upload progress indicator
 - [ ] Movie browser + video streaming
 
 ---
@@ -364,7 +364,8 @@ server.exe
     ├── GET  /api/takeout/status                  → {phase, progress, new_count, dup_count, error}
     ├── POST /api/takeout/confirm                 → approve preview, begin file copy
     ├── POST /api/takeout/cancel                  → cancel at preview, clean up temp files
-    ├── POST /api/upload                          → receive single file from iOS (multipart), index immediately
+    ├── POST /api/upload/check                    → which of these photos does the library still need?
+    ├── POST /api/upload                          → receive one file from the iPhone, skip duplicates, index immediately
     ├── GET  /api/pairing                         → {lan_url, tailscale_url, token} for QR pairing
     ├── GET  /api/backup/drives                   → list drive roots on this machine
     ├── GET  /api/backup/status                   → {status, last_backup_at, error}
@@ -556,7 +557,7 @@ All server-side prerequisites are done. iOS app development can begin.
 
 4. **Full-size view + video player** — AVPlayer, `GET /api/stream/{id}` with range requests for seeking.
 
-5. **Upload** — `POST /api/upload` multipart, background URLSession task, upload queue with retry.
+5. **Upload** — runs while the app is open: every new photo and edit, one at a time, with retry. One way; deleting on either side does not delete on the other.
 
 6. **Movies tab** — `GET /api/movies` + AVPlayer streaming.
 

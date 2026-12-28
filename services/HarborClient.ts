@@ -1,4 +1,6 @@
 import * as SecureStore from "expo-secure-store";
+import * as FileSystem from "expo-file-system/legacy";
+import { clearUploadMemory } from "@/services/uploadMemory";
 
 const LAN_URL_KEY = "harbor_lan_url";
 const TAILSCALE_URL_KEY = "harbor_tailscale_url";
@@ -48,6 +50,9 @@ export type MovieResponse = {
 // ── Credential storage ──────────────────────────────────────────────────────
 
 export async function saveCredentials(data: PairingData): Promise<void> {
+  const before = await SecureStore.getItemAsync(TOKEN_KEY);
+  // Another Harbor has none of what was uploaded to the previous one.
+  if (before !== data.token) await clearUploadMemory();
   await SecureStore.setItemAsync(LAN_URL_KEY, data.lan_url);
   await SecureStore.setItemAsync(TAILSCALE_URL_KEY, data.tailscale_url);
   await SecureStore.setItemAsync(TOKEN_KEY, data.token);
@@ -71,6 +76,7 @@ export async function loadCredentials(): Promise<PairingData | null> {
 export type Access = {
   baseUrl: string;
   headers: { Authorization: string };
+  onLan: boolean; // the home network address, not Tailscale
 };
 
 export class UnauthorizedError extends Error {
@@ -86,7 +92,7 @@ const ACCESS_TTL_MS = 30_000;
 let cached: { access: Access; checkedAt: number } | null = null;
 let pending: Promise<Access> | null = null;
 
-function forgetAccess() {
+export function forgetAccess() {
   cached = null;
   pending = null;
 }
@@ -117,7 +123,7 @@ export async function findServer(creds: PairingData): Promise<Access> {
         { headers },
         REQUEST_TIMEOUT_MS
       );
-      if (res.ok) return { baseUrl, headers };
+      if (res.ok) return { baseUrl, headers, onLan: baseUrl === creds.lan_url };
       if (res.status === 401) unauthorized = true;
     } catch {
       // Unreachable — try the next address
@@ -188,19 +194,66 @@ export async function getMovies(offset = 0): Promise<MovieResponse> {
   return res.json();
 }
 
+// Harbor answered, but not with success. The message is Harbor's own.
+export class HttpError extends Error {
+  constructor(readonly status: number, body: string) {
+    super(body.trim() || `Harbor answered with error ${status}`);
+  }
+}
+
+const CHECK_TIMEOUT_MS = 60_000;
+
+// Asks which photos the library still needs: "have", "send", or "skip" for kinds of
+// files Harbor does not store.
+export async function checkUploads(
+  { baseUrl, headers }: Access,
+  items: { name: string; taken: number }[]
+): Promise<("have" | "send" | "skip")[]> {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/upload/check`,
+    {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ items }),
+    },
+    CHECK_TIMEOUT_MS
+  );
+  if (!res.ok) throw new HttpError(res.status, await res.text());
+  return (await res.json()).results;
+}
+
+// Streams a file from disk, so even a long video does not have to fit in memory.
+// Sending one twice is harmless: Harbor compares the contents. Returns whether it was new.
 export async function uploadFile(
+  { baseUrl, headers }: Access,
   uri: string,
-  filename: string,
-  mimeType: string
-): Promise<{ id: number; filename: string }> {
-  const body = new FormData();
-  body.append("file", { uri, name: filename, type: mimeType } as any);
-  // No timeout or retry: large videos take a while, and resending one the server
-  // already received would store it twice.
-  const { baseUrl, headers } = await getAccess();
-  const res = await fetch(`${baseUrl}/api/upload`, { method: "POST", headers, body });
-  if (!res.ok) throw new Error(`upload failed: ${res.status}`);
-  return res.json();
+  name: string,
+  taken: number,
+  onProgress: (sent: number) => void
+): Promise<boolean> {
+  const task = FileSystem.createUploadTask(
+    `${baseUrl}/api/upload`,
+    uri,
+    {
+      httpMethod: "POST",
+      uploadType: FileSystem.FileSystemUploadType.BINARY_CONTENT,
+      // A background session retries forever when Harbor is off, without telling us.
+      sessionType: FileSystem.FileSystemSessionType.FOREGROUND,
+      headers: {
+        ...headers,
+        "Content-Type": "application/octet-stream",
+        "X-Harbor-Filename": encodeURIComponent(name),
+        "X-Harbor-Taken": String(taken),
+      },
+    },
+    ({ totalBytesSent, totalBytesExpectedToSend }) => {
+      if (totalBytesExpectedToSend > 0) onProgress(totalBytesSent / totalBytesExpectedToSend);
+    }
+  );
+  const res = await task.uploadAsync();
+  if (!res) throw new Error("The upload was cancelled");
+  if (res.status !== 200) throw new HttpError(res.status, res.body);
+  return JSON.parse(res.body).status !== "duplicate";
 }
 
 // Sources for <Image> and <Video>, which make their own HTTP requests.

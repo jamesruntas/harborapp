@@ -1,11 +1,17 @@
+import { useEffect } from "react";
 import { Tabs } from "expo-router";
 import { Text } from "react-native";
+import { uploadWhileOpen, useUploadsLeft } from "@/services/uploader";
 
 function Icon({ emoji }: { emoji: string }) {
   return <Text style={{ fontSize: 22 }}>{emoji}</Text>;
 }
 
 export default function TabLayout() {
+  // The tabs only show once the phone is paired.
+  useEffect(uploadWhileOpen, []);
+  const left = useUploadsLeft();
+
   return (
     <Tabs
       screenOptions={{
@@ -33,6 +39,7 @@ export default function TabLayout() {
         name="upload"
         options={{
           title: "Upload",
+          tabBarBadge: left > 0 ? left : undefined,
           tabBarIcon: () => <Icon emoji="⬆️" />,
         }}
       />

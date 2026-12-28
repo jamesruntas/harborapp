@@ -28,7 +28,7 @@ const SCREEN_WIDTH = Dimensions.get("window").width;
 const COLUMNS = 3;
 const THUMB_SIZE = Math.floor(SCREEN_WIDTH / COLUMNS);
 
-const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v", "avi", "mkv", "wmv", "webm"]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "m4v", "3gp", "avi", "mkv", "mpg", "mpeg", "mts", "wmv", "webm"]);
 
 function isVideo(filename: string) {
   return VIDEO_EXTENSIONS.has(filename.split(".").pop()?.toLowerCase() ?? "");
@@ -181,7 +181,12 @@ export default function PhotosTab() {
               />
             ) : (
               <Image
-                source={previewSource(access, viewer.id)}
+                // GIFs only move in the original; previews are still JPEGs.
+                source={
+                  /\.gif$/i.test(viewer.filename)
+                    ? streamSource(access, viewer.id)
+                    : previewSource(access, viewer.id)
+                }
                 style={styles.viewerMedia}
                 resizeMode="contain"
               />

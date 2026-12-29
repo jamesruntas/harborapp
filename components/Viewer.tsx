@@ -20,7 +20,7 @@ import Animated, {
 import { BarButton, GlassButton } from "@/components/Button";
 import VideoControls from "@/components/VideoControls";
 import VideoPage from "@/components/VideoPage";
-import { confirmDelete, save } from "@/services/actions";
+import { addToAlbum, confirmDelete, save, setFavorites } from "@/services/actions";
 import { largeThumbnailSource, previewSource, streamSource, type Access } from "@/services/HarborClient";
 import { fullDate, KIND_GIF, KIND_VIDEO, type Rect, type TimelineItem } from "@/services/gridLayout";
 import { aspectRatios, library, refreshLibrary } from "@/services/library";
@@ -50,6 +50,7 @@ function Viewer({ open }: { open: OpenPhoto }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const access = library.use((l) => l.access);
+  const favorites = library.use((l) => l.favorites);
   const [items, setItems] = useState(open.items);
   const [index, setIndex] = useState(open.index);
   const [chrome, setChrome] = useState(true);
@@ -391,6 +392,12 @@ function Viewer({ open }: { open: OpenPhoto }) {
             {player && <VideoControls player={player} />}
             <View style={styles.toolbar}>
               <BarButton icon="save" label="Save to iPhone" onPress={() => void save([item.id])} />
+              <BarButton
+                icon={favorites.has(item.id) ? "favorite" : "notFavorite"}
+                label={favorites.has(item.id) ? "Remove from Favorites" : "Add to Favorites"}
+                onPress={() => void setFavorites([item.id], !favorites.has(item.id))}
+              />
+              <BarButton icon="addToAlbum" label="Add to Album" onPress={() => addToAlbum([item.id])} />
               <BarButton icon="trash" label="Delete" onPress={() => void remove()} />
             </View>
           </LinearGradient>
@@ -458,7 +465,7 @@ function Page({ item, index, left, width, height, access, active, onPlayer, onRa
           if (width > 0 && height > 0) onRatio(width / height);
         }}
       />
-      {item.kind === KIND_VIDEO && active && access && <VideoPage source={streamSource(access, item.id)} onPlayer={onPlayer} />}
+      {item.kind === KIND_VIDEO && active && access && <VideoPage id={item.id} access={access} onPlayer={onPlayer} />}
     </Animated.View>
   );
 }

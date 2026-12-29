@@ -9,6 +9,7 @@ import { GlassButton, PrimaryButton } from "@/components/Button";
 import Icon from "@/components/Icon";
 import Message from "@/components/Message";
 import MoviePlayer, { type Playing } from "@/components/MoviePlayer";
+import PlayBadge from "@/components/PlayBadge";
 import { coverSource, stillSource, type Access, type Title, type Video } from "@/services/HarborClient";
 import { library } from "@/services/library";
 import { colors } from "@/services/theme";
@@ -176,9 +177,7 @@ function VideoRow({ row, access, onPress }: { row: Row; access: Access | null; o
         {video.broken ? (
           <Icon name="problem" size={20} color={colors.secondary} />
         ) : (
-          <View style={styles.play}>
-            <Icon name="play" size={12} />
-          </View>
+          <PlayBadge size={36} />
         )}
       </View>
       <View style={styles.flex}>
@@ -210,7 +209,6 @@ const styles = StyleSheet.create({
   group: { color: colors.secondary, fontSize: 15, fontWeight: "600", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 7 },
   still: { width: 128, height: 72, borderRadius: 8, overflow: "hidden", backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
-  play: { width: 28, height: 28, borderRadius: 14, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" },
   name: { color: colors.text, fontSize: 16, fontWeight: "600", marginBottom: 3 },
   pressed: { opacity: 0.6 },
   broken: { opacity: 0.5 },

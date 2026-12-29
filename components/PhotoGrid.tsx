@@ -27,6 +27,7 @@ import {
   nearestIndex,
   rectOf,
   rowAt,
+  type Grouping,
   type Layout,
   type Rect,
   type TimelineItem,
@@ -47,8 +48,9 @@ type Props = {
   onColumns: (columns: number) => void;
   top: number; // covered by the bar above
   bottom: number; // and below
+  grouping?: Grouping; // the same at every zoom, instead of what fits it
   onOpen: (index: number, rect: Rect) => void;
-  onTitle: (title: string) => void;
+  onTitle?: (title: string) => void;
   onRefresh: () => Promise<void>;
 };
 
@@ -66,11 +68,11 @@ type Zoom = {
 const SETTLE = { duration: 240, easing: Easing.out(Easing.cubic) };
 
 export default forwardRef<GridHandle, Props>(function PhotoGrid(
-  { items, access, columns, onColumns, top, bottom, onOpen, onTitle, onRefresh },
+  { items, access, columns, onColumns, top, bottom, grouping, onOpen, onTitle, onRefresh },
   ref
 ) {
   const { width, height } = useWindowDimensions();
-  const layout = useMemo(() => buildLayout(items, columns, width, top, bottom), [items, columns, width, top, bottom]);
+  const layout = useMemo(() => buildLayout(items, columns, width, top, bottom, grouping), [items, columns, width, top, bottom, grouping]);
   // Gestures outlive a render, so they read the latest values from here.
   const latest = useRef({ items, layout, onOpen });
   latest.current = { items, layout, onOpen };
@@ -100,6 +102,7 @@ export default forwardRef<GridHandle, Props>(function PhotoGrid(
 
   const showTitle = useCallback(
     (y: number) => {
+      if (!onTitle) return;
       const { items, layout } = latest.current;
       if (y < 30 || items.length === 0) return onTitle("");
       const item = items[layout.rows[rowAt(layout, y + top + 8)].start];
@@ -250,7 +253,7 @@ export default forwardRef<GridHandle, Props>(function PhotoGrid(
       // A quick flick goes one further than where the fingers stopped.
       const lean = Math.max(-0.45, Math.min(0.45, -velocity * 0.25));
       const target = Math.max(MIN_COLUMNS, Math.min(MAX_COLUMNS, Math.round(now + lean)));
-      const next = buildLayout(latest.current.items, target, width, top, bottom);
+      const next = buildLayout(latest.current.items, target, width, top, bottom, grouping);
       const rect = rectOf(next, zoom.anchor);
       const wanted = rect.y + zoom.part * rect.height - y;
       const end = Math.max(0, Math.min(wanted, maxScroll(next, height)));
@@ -259,7 +262,7 @@ export default forwardRef<GridHandle, Props>(function PhotoGrid(
         if (done) runOnJS(finishZoom)(target, end);
       });
     },
-    [width, height, top, bottom, finishZoom]
+    [width, height, top, bottom, grouping, finishZoom]
   );
 
   const pinch = useMemo(
@@ -454,6 +457,7 @@ export default forwardRef<GridHandle, Props>(function PhotoGrid(
           height={height}
           top={top}
           bottom={bottom}
+          grouping={grouping}
           level={level}
           focusY={focusY}
           shift={shift}
@@ -484,6 +488,7 @@ type LayersProps = {
   height: number;
   top: number;
   bottom: number;
+  grouping?: Grouping;
   level: SharedValue<number>;
   focusY: SharedValue<number>;
   shift: SharedValue<number>;
@@ -514,6 +519,7 @@ function ZoomLayer({
   height,
   top,
   bottom,
+  grouping,
   level,
   focusY,
   shift,
@@ -521,7 +527,7 @@ function ZoomLayer({
   fades,
 }: Omit<LayersProps, "opacity"> & { columns: number; fades: boolean }) {
   const { anchor, part, x, y } = zoom;
-  const layout = useMemo(() => buildLayout(items, columns, width, top, bottom), [items, columns, width, top, bottom]);
+  const layout = useMemo(() => buildLayout(items, columns, width, top, bottom, grouping), [items, columns, width, top, bottom, grouping]);
   const rect = rectOf(layout, Math.min(anchor, items.length - 1));
   const point = rect.y + part * rect.height;
   // Enough rows for the smallest this copy gets, and for the fingers moving a little.

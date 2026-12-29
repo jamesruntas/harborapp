@@ -9,6 +9,7 @@ export type TimelineItem = {
   id: number;
   date: string; // "2024:03:15 14:22:01", or "" if unknown
   kind: number;
+  seconds: number; // the length of a video, 0 if unknown
 };
 
 export const MIN_COLUMNS = 2;
@@ -47,9 +48,9 @@ export function buildLayout(
   columns: number,
   width: number,
   top: number,
-  bottom: number
+  bottom: number,
+  grouping = groupingFor(columns)
 ): Layout {
-  const grouping = groupingFor(columns);
   const gap = columns <= 4 ? 2 : 1;
   const cell = (width - gap * (columns - 1)) / columns;
   const rows: Row[] = [];
@@ -147,6 +148,14 @@ export function groupTitle(date: string, grouping: Grouping, now = new Date()): 
   if (daysAgo > 1 && daysAgo < 7) return weekday;
   const name = `${weekday.slice(0, 3)}, ${MONTHS[month - 1].slice(0, 3)} ${day}`;
   return year === now.getFullYear() ? name : `${name}, ${year}`;
+}
+
+// 0:07, 12:34 or 1:02:03
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds || 0));
+  const minutes = Math.floor(s / 60);
+  const rest = String(s % 60).padStart(2, "0");
+  return minutes < 60 ? `${minutes}:${rest}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${rest}`;
 }
 
 export function fullDate(date: string): { day: string; time: string } {

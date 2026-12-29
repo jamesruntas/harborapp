@@ -3,6 +3,7 @@ import { StyleSheet } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import AlbumPicker from "@/components/AlbumPicker";
 import ToastHost from "@/components/ToastHost";
 import ViewerHost from "@/components/Viewer";
 import { loadCredentials } from "@/services/HarborClient";
@@ -40,8 +41,10 @@ export default function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="pairing" />
         <Stack.Screen name="title/[key]" />
+        <Stack.Screen name="album/[key]" />
       </Stack>
       <ViewerHost />
+      <AlbumPicker />
       <ToastHost />
     </GestureHandlerRootView>
   );

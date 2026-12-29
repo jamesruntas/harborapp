@@ -5,15 +5,9 @@ import type { VideoPlayer } from "expo-video";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { runOnJS } from "react-native-reanimated";
 import { BarButton } from "@/components/Button";
+import { clock } from "@/services/gridLayout";
 import { sound } from "@/services/sound";
 import { colors } from "@/services/theme";
-
-const clock = (seconds: number) => {
-  const s = Math.max(0, Math.floor(seconds || 0));
-  const minutes = Math.floor(s / 60);
-  const rest = String(s % 60).padStart(2, "0");
-  return minutes < 60 ? `${minutes}:${rest}` : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${rest}`;
-};
 
 export default function VideoControls({ player }: { player: VideoPlayer }) {
   const { isPlaying } = useEvent(player, "playingChange", { isPlaying: player.playing });

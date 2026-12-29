@@ -3,9 +3,10 @@ import { StyleSheet, Text, View } from "react-native";
 import { Image, type ImageLoadEventData } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import Icon from "@/components/Icon";
+import PlayBadge from "@/components/PlayBadge";
 import { largeThumbnailSource, thumbnailSource, type Access } from "@/services/HarborClient";
-import { fullDate, groupTitle, KIND_VIDEO, type Layout, type TimelineItem } from "@/services/gridLayout";
-import { aspectRatios } from "@/services/library";
+import { clock, fullDate, groupTitle, KIND_VIDEO, type Layout, type TimelineItem } from "@/services/gridLayout";
+import { aspectRatios, library } from "@/services/library";
 import { useAllSelected, useSelected, useSelecting } from "@/services/selection";
 import { colors } from "@/services/theme";
 
@@ -32,6 +33,7 @@ type CellProps = {
   id: number;
   kind: number;
   date: string;
+  seconds: number;
   x: number;
   size: number;
   columns: number;
@@ -39,9 +41,10 @@ type CellProps = {
   onActivate?: (id: number) => void;
 };
 
-const Cell = memo(function Cell({ id, kind, date, x, size, columns, access, onActivate }: CellProps) {
+const Cell = memo(function Cell({ id, kind, date, seconds, x, size, columns, access, onActivate }: CellProps) {
   const selecting = useSelecting();
   const selected = useSelected(id);
+  const favorite = library.use((l) => l.favorites.has(id));
   const showLarge = useLarge(id, columns <= LARGE_UP_TO);
   const small = useMemo(() => access && thumbnailSource(access, id), [access, id]);
   const large = useMemo(() => access && largeThumbnailSource(access, id), [access, id]);
@@ -51,7 +54,7 @@ const Cell = memo(function Cell({ id, kind, date, x, size, columns, access, onAc
       style={[styles.cell, { left: x, width: size, height: size }]}
       accessible
       accessibilityRole="imagebutton"
-      accessibilityLabel={`${kind === KIND_VIDEO ? "Video" : "Photo"}, ${fullDate(date).day}`}
+      accessibilityLabel={`${kind === KIND_VIDEO ? "Video" : "Photo"}, ${fullDate(date).day}${seconds > 0 ? `, ${clock(seconds)}` : ""}${favorite ? ", favorite" : ""}`}
       accessibilityState={{ selected }}
       onAccessibilityTap={onActivate && (() => onActivate(id))}
     >
@@ -77,14 +80,13 @@ const Cell = memo(function Cell({ id, kind, date, x, size, columns, access, onAc
           onLoad={() => largeSeen.add(id)}
         />
       )}
-      {kind === KIND_VIDEO &&
-        (columns <= 5 ? (
-          <LinearGradient colors={["transparent", "rgba(0,0,0,0.45)"]} style={styles.shade}>
-            <Icon name="play" size={13} />
-          </LinearGradient>
-        ) : (
-          <Icon name="play" size={9} style={styles.smallPlay} />
-        ))}
+      {(seconds > 0 || favorite) && (
+        <LinearGradient colors={["transparent", "rgba(0,0,0,0.55)"]} style={[styles.shade, columns > 5 && styles.smallShade]}>
+          {favorite && <Icon name="favorite" size={columns > 5 ? 9 : 13} />}
+          {seconds > 0 && <Text style={[styles.length, columns > 5 && styles.smallLength]}>{clock(seconds)}</Text>}
+        </LinearGradient>
+      )}
+      {kind === KIND_VIDEO && <PlayBadge size={Math.round(Math.max(18, Math.min(56, size * 0.34)))} />}
       {selected && <View style={styles.dim} />}
       {selecting && (columns <= 6 || selected) && (
         <View style={[styles.check, selected && styles.checked, columns > 5 && styles.smallCheck]}>
@@ -163,6 +165,7 @@ export const GridRows = memo(function GridRows({ items, layout, from, to, offset
               id={item.id}
               kind={item.kind}
               date={item.date}
+              seconds={item.kind === KIND_VIDEO ? item.seconds : 0}
               x={column * (layout.cell + layout.gap)}
               size={layout.cell}
               columns={layout.columns}
@@ -180,8 +183,10 @@ export const GridRows = memo(function GridRows({ items, layout, from, to, offset
 const styles = StyleSheet.create({
   row: { position: "absolute", left: 0, right: 0 },
   cell: { position: "absolute", top: 0, backgroundColor: colors.surface, overflow: "hidden" },
-  shade: { position: "absolute", left: 0, right: 0, bottom: 0, padding: 5, paddingTop: 12, alignItems: "flex-end" },
-  smallPlay: { position: "absolute", right: 4, bottom: 4 },
+  shade: { position: "absolute", left: 0, right: 0, bottom: 0, flexDirection: "row", alignItems: "center", padding: 5, paddingTop: 14 },
+  smallShade: { padding: 2, paddingTop: 8 },
+  length: { color: colors.text, fontSize: 12, fontWeight: "600", marginLeft: "auto", fontVariant: ["tabular-nums"] },
+  smallLength: { fontSize: 9 },
   dim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.4)", borderWidth: 2, borderColor: colors.accent },
   check: {
     position: "absolute",

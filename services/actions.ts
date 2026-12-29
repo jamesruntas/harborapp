@@ -1,8 +1,10 @@
 import { Alert, Linking } from "react-native";
 import * as Haptics from "expo-haptics";
-import { deleteMedia } from "@/services/HarborClient";
+import { albumPicker } from "@/services/albumPicker";
+import { updateAlbum } from "@/services/albums";
+import { deleteMedia, setFavorite } from "@/services/HarborClient";
 import { KIND_VIDEO } from "@/services/gridLayout";
-import { library, refreshLibrary, removeFromLibrary } from "@/services/library";
+import { library, markFavorites, refreshLibrary, removeFromLibrary } from "@/services/library";
 import { NoPhotoAccess, saveToPhone } from "@/services/saveToPhone";
 import { hideToast, showToast } from "@/services/toast";
 
@@ -68,6 +70,39 @@ export async function save(ids: number[]): Promise<void> {
     }
   } finally {
     busy = false;
+  }
+}
+
+// Shows at once, and goes back if Harbor could not store it.
+export async function setFavorites(ids: number[], favorite: boolean): Promise<void> {
+  const before = library.get().favorites;
+  const changed = ids.filter((id) => before.has(id) !== favorite);
+  if (changed.length === 0) return;
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  markFavorites(changed, favorite);
+  try {
+    await setFavorite(changed, favorite);
+    if (ids.length > 1) {
+      showToast({ text: `${count(changed.length, "item")} ${favorite ? "added to" : "removed from"} Favorites`, icon: "done" });
+    }
+  } catch (e: any) {
+    markFavorites(changed, !favorite);
+    Alert.alert("Could not change favorites", e?.message ?? String(e));
+  }
+}
+
+// Lets the user choose an album. onAdded runs once the photos are in it.
+export function addToAlbum(ids: number[], onAdded?: () => void) {
+  if (ids.length > 0) albumPicker.set({ ids, onAdded });
+}
+
+export async function removeFromAlbum(album: { id: number; name: string }, ids: number[]): Promise<void> {
+  if (ids.length === 0) return;
+  try {
+    await updateAlbum(album.id, { remove: ids });
+    showToast({ text: `${count(ids.length, "item")} removed from ${album.name}`, icon: "done" });
+  } catch (e: any) {
+    Alert.alert("Could not change the album", e?.message ?? String(e));
   }
 }
 

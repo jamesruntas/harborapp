@@ -1,4 +1,5 @@
 import { AppState } from "react-native";
+import { forgetAlbums, removeFromAlbums } from "@/services/albums";
 import { getAccess, getTimeline, loadCredentials, UnauthorizedError, type Access } from "@/services/HarborClient";
 import type { TimelineItem } from "@/services/gridLayout";
 import { fromArrays, loadLibraryCache, saveLibraryCache } from "@/services/libraryCache";
@@ -8,6 +9,7 @@ import { getUploadState, subscribeToUploads } from "@/services/uploader";
 // Every photo and video Harbor has, as shown in the grid.
 export type LibraryState = {
   items: TimelineItem[];
+  favorites: ReadonlySet<number>; // apart from the items, so the grid stays as it is
   version: string;
   loaded: boolean; // items are real, even if there are none
   error: string;
@@ -18,6 +20,7 @@ export type LibraryState = {
 
 export const library = createStore<LibraryState>({
   items: [],
+  favorites: new Set(),
   version: "",
   loaded: false,
   error: "",
@@ -41,21 +44,20 @@ export function refreshLibrary(): Promise<void> {
       }
       const answer = await getTimeline(library.get().version);
       if (answer.items) {
-        const next = { version: answer.version, items: fromArrays(answer.items) };
+        const next = { version: answer.version, ...fromArrays(answer.items) };
         change({ ...next, loaded: true, error: "", needsPairing: false });
         void saveLibraryCache(next);
       } else {
         change({ loaded: true, error: "", needsPairing: false });
       }
     } catch (e: any) {
-      const message = e?.message ?? String(e);
       if (!library.get().access) {
         // Pictures seen before are on the phone, and are found by Harbor's usual address.
         const creds = await loadCredentials();
         if (creds) change({ access: { baseUrl: creds.lan_url, headers: { Authorization: `Bearer ${creds.token}` }, onLan: true } });
       }
       change({
-        error: message === "Server unreachable" ? "Can't reach Harbor. Is it open on your PC?" : message,
+        error: e?.message ?? String(e),
         needsPairing: e instanceof UnauthorizedError,
       });
     }
@@ -68,7 +70,10 @@ export function refreshLibrary(): Promise<void> {
 // After pairing again. Another Harbor has other photos, so the old ones go at once.
 export async function reloadLibrary(sameHarbor: boolean): Promise<void> {
   await refreshing; // may still be using the old token
-  if (!sameHarbor) change({ items: [], version: "", loaded: false, access: null });
+  if (!sameHarbor) {
+    change({ items: [], favorites: new Set(), version: "", loaded: false, access: null });
+    forgetAlbums();
+  }
   change({ error: "", needsPairing: false });
   await refreshLibrary();
   change({ pairings: library.get().pairings + 1 });
@@ -79,8 +84,19 @@ export async function reloadLibrary(sameHarbor: boolean): Promise<void> {
 export function removeFromLibrary(ids: Iterable<number>) {
   const gone = new Set(ids);
   const items = library.get().items.filter((i) => !gone.has(i.id));
-  change({ items, version: "" });
-  void saveLibraryCache({ items, version: "" });
+  const favorites = new Set([...library.get().favorites].filter((id) => !gone.has(id)));
+  const next = { items, favorites, version: "" };
+  change(next);
+  void saveLibraryCache(next);
+  removeFromAlbums(gone);
+}
+
+// Shows a change of favorites at once. Here too the next refresh fetches the list again.
+export function markFavorites(ids: Iterable<number>, favorite: boolean) {
+  const favorites = new Set(library.get().favorites);
+  for (const id of ids) favorite ? favorites.add(id) : favorites.delete(id);
+  change({ favorites, version: "" });
+  void saveLibraryCache({ items: library.get().items, favorites, version: "" });
 }
 
 const UPLOAD_REFRESH_MS = 15_000;

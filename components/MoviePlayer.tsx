@@ -26,7 +26,7 @@ export default function MoviePlayer({ playing, onClose }: { playing: Playing; on
         if (!cancelled) setUri(address);
       })
       .catch((e: any) => {
-        if (!cancelled) setError(e?.message === "Server unreachable" ? "Can't reach Harbor. Is it open on your PC?" : (e?.message ?? String(e)));
+        if (!cancelled) setError(e?.message ?? String(e));
       });
     return () => {
       cancelled = true;

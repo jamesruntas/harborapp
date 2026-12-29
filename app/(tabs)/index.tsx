@@ -10,7 +10,7 @@ import Message from "@/components/Message";
 import PhotoGrid, { type GridHandle } from "@/components/PhotoGrid";
 import { MAX_COLUMNS, MIN_COLUMNS, type Rect } from "@/services/gridLayout";
 import { library, refreshLibrary } from "@/services/library";
-import { startSelecting, stopSelecting, useSelecting } from "@/services/selection";
+import { startSelecting, stopSelecting, useSelecting, useSelectionCount } from "@/services/selection";
 import { colors, TAB_BAR_HEIGHT, TOP_BAR_HEIGHT } from "@/services/theme";
 import { viewer } from "@/services/viewer";
 
@@ -22,6 +22,7 @@ export default function PhotosTab() {
   const router = useRouter();
   const { items, access, loaded, error, needsPairing, pairings } = library.use((l) => l);
   const selecting = useSelecting();
+  const selected = useSelectionCount();
   const [title, setTitle] = useState("");
   const [columns, setColumns] = useState(3);
   const grid = useRef<GridHandle>(null);
@@ -113,7 +114,7 @@ export default function PhotosTab() {
       >
         <View style={styles.titles} pointerEvents="none">
           <Text style={styles.title} numberOfLines={1}>
-            {title || "Photos"}
+            {!selecting ? title || "Photos" : selected === 0 ? "Select Items" : `${selected.toLocaleString("en-US")} Selected`}
           </Text>
           {error && !needsPairing ? (
             <View style={styles.offline}>

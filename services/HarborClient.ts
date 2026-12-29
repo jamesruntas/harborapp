@@ -26,7 +26,16 @@ export type MediaDetails = {
 export type TimelineResponse = {
   version: string;
   unchanged?: boolean;
-  items?: [id: number, date: string, kind: number][];
+  items?: TimelineEntry[];
+};
+
+// Seconds is the length of a video, favorite is 0 or 1. An older Harbor leaves both out.
+export type TimelineEntry = [id: number, date: string, kind: number, seconds?: number, favorite?: number];
+
+export type Album = {
+  id: number;
+  name: string;
+  items: number[]; // newest first
 };
 
 export type Video = {
@@ -101,7 +110,7 @@ export async function loadCredentials(): Promise<PairingData | null> {
   return { lan_url, tailscale_url: tailscale_url ?? "", token };
 }
 
-// ── Connection: LAN first, Tailscale fallback ───────────────────────────────
+// ── Connection: home network first, Tailscale from anywhere else ────────────
 
 // Where to reach the server right now, and the headers every request needs.
 // The server only accepts the token as a header, never in the URL.
@@ -121,6 +130,12 @@ export class UnauthorizedError extends Error {
 // notices when the phone leaves or rejoins home Wi-Fi.
 const ACCESS_TTL_MS = 30_000;
 
+// How long the home network gets before Tailscale is tried as well. Away from home it
+// never answers, so it gets less time when it didn't the last time either.
+const HOME_HEAD_START_MS = 1000;
+const AWAY_HEAD_START_MS = 300;
+
+let away = false;
 let cached: { access: Access; checkedAt: number } | null = null;
 let pending: Promise<Access> | null = null;
 
@@ -143,26 +158,71 @@ async function fetchWithTimeout(
   }
 }
 
-// Tries each address with a small request and returns the first that answers.
-export async function findServer(creds: PairingData): Promise<Access> {
-  const headers = { Authorization: `Bearer ${creds.token}` };
-  let unauthorized = false;
-  for (const baseUrl of [creds.lan_url, creds.tailscale_url]) {
-    if (!baseUrl) continue;
-    try {
-      const res = await fetchWithTimeout(
-        `${baseUrl}/api/index/status`,
-        { headers },
-        REQUEST_TIMEOUT_MS
-      );
-      if (res.ok) return { baseUrl, headers, onLan: baseUrl === creds.lan_url };
-      if (res.status === 401) unauthorized = true;
-    } catch {
-      // Unreachable — try the next address
-    }
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+async function probe(baseUrl: string, token: string, onLan: boolean): Promise<Access> {
+  const headers = { Authorization: `Bearer ${token}` };
+  // The first contact through Tailscale can take a few seconds.
+  const res = await fetchWithTimeout(`${baseUrl}/api/index/status`, { headers }, onLan ? REQUEST_TIMEOUT_MS : 10_000);
+  if (res.status === 401) throw new UnauthorizedError();
+  if (!res.ok) throw new HttpError(res.status, await res.text());
+  return { baseUrl, headers, onLan };
+}
+
+// Returns the address that answers a small request: the home network's if it is quick.
+export async function findServer({ lan_url, tailscale_url, token }: PairingData): Promise<Access> {
+  let found = false;
+  const home = probe(lan_url, token, true);
+  const attempts = [home];
+  if (tailscale_url) {
+    attempts.push(
+      (async () => {
+        await Promise.race([home.catch(() => {}), delay(away ? AWAY_HEAD_START_MS : HOME_HEAD_START_MS)]);
+        if (found) return home;
+        return probe(tailscale_url, token, false);
+      })()
+    );
   }
-  if (unauthorized) throw new UnauthorizedError();
-  throw new Error("Server unreachable");
+  return new Promise((resolve, reject) => {
+    const errors: unknown[] = [];
+    for (const attempt of attempts) {
+      attempt.then(
+        (access) => {
+          if (!found) away = !access.onLan;
+          found = true;
+          resolve(access);
+        },
+        (e) => {
+          if (errors.push(e) < attempts.length) return;
+          reject(
+            errors.find((x) => x instanceof UnauthorizedError) ??
+              new Error("Can't reach Harbor. Is it open on your PC? Away from home, Tailscale must be on too.")
+          );
+        }
+      );
+    }
+  });
+}
+
+const ADDRESS_TTL_MS = 10 * 60_000;
+let addressesAt = 0;
+
+// Harbor knows its own addresses, so the phone need not be paired again when one changes
+// or when Tailscale is added later.
+async function updateAddresses({ baseUrl, headers }: Access, creds: PairingData): Promise<void> {
+  if (Date.now() - addressesAt < ADDRESS_TTL_MS) return;
+  addressesAt = Date.now();
+  try {
+    const res = await fetchWithTimeout(`${baseUrl}/api/pairing`, { headers }, REQUEST_TIMEOUT_MS);
+    if (!res.ok) return;
+    const { lan_url, tailscale_url }: PairingData = await res.json();
+    if ((await SecureStore.getItemAsync(TOKEN_KEY)) !== creds.token) return; // paired with another one meanwhile
+    // Tailscale or the network may just be off for a moment, so keep the last address then.
+    if (lan_url && !lan_url.includes("localhost") && lan_url !== creds.lan_url) await SecureStore.setItemAsync(LAN_URL_KEY, lan_url);
+    if (tailscale_url && tailscale_url !== creds.tailscale_url) await SecureStore.setItemAsync(TAILSCALE_URL_KEY, tailscale_url);
+  } catch {
+    // Next time
+  }
 }
 
 export async function getAccess(): Promise<Access> {
@@ -171,7 +231,9 @@ export async function getAccess(): Promise<Access> {
     const lookup: Promise<Access> = (async () => {
       const creds = await loadCredentials();
       if (!creds) throw new Error("Not paired");
-      return findServer(creds);
+      const access = await findServer(creds);
+      void updateAddresses(access, creds);
+      return access;
     })();
     pending = lookup;
     lookup
@@ -239,6 +301,40 @@ export async function deleteMedia(ids: number[]): Promise<{ deleted: number[]; f
   return res.json();
 }
 
+async function harborChange(method: "POST" | "DELETE", path: string, body?: object): Promise<any> {
+  const { baseUrl, headers } = await getAccess();
+  const res = await fetchWithTimeout(
+    `${baseUrl}${path}`,
+    { method, headers: { ...headers, "Content-Type": "application/json" }, body: body && JSON.stringify(body) },
+    LIST_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    const text = await res.text();
+    // What an older Harbor answers to a request that it does not know.
+    throw text.startsWith("404 page not found") || res.status === 405 ? new Error(NEEDS_UPDATE) : new HttpError(res.status, text);
+  }
+  return res.json();
+}
+
+export const setFavorite = (ids: number[], favorite: boolean): Promise<void> =>
+  harborChange("POST", "/api/media/favorite", { ids, favorite });
+
+export async function getAlbums(): Promise<Album[]> {
+  const res = await harborGet("/api/albums", LIST_TIMEOUT_MS);
+  if (res.status === 404) throw new Error(NEEDS_UPDATE);
+  if (!res.ok) throw new HttpError(res.status, await res.text());
+  return (await res.json()).albums;
+}
+
+export const createAlbum = async (name: string, items: number[]): Promise<number> =>
+  (await harborChange("POST", "/api/albums", { name, items })).id;
+
+export const changeAlbum = (id: number, change: { name?: string; add?: number[]; remove?: number[] }): Promise<void> =>
+  harborChange("POST", `/api/albums/${id}`, change);
+
+// Its photos stay in the library.
+export const deleteAlbum = (id: number): Promise<void> => harborChange("DELETE", `/api/albums/${id}`);
+
 export async function getTitles(): Promise<{ titles: Title[]; folder_set: boolean }> {
   const res = await harborGet("/api/movies/library", LIST_TIMEOUT_MS);
   if (res.status === 404) throw new Error(NEEDS_UPDATE);
@@ -262,6 +358,7 @@ export async function scanMovies(): Promise<void> {
 }
 
 const PREPARE_TIMEOUT_MS = 45_000;
+const WATCH_TIMEOUT_MS = 15_000; // Harbor waits up to 8 s for a copy
 
 // Returns an address the iPhone can play a movie or episode from, once Harbor has it in a
 // form that iPhones play. Returns null when cancelled.
@@ -373,6 +470,18 @@ export const previewSource = (access: Access, id: number) =>
 
 export const streamSource = (access: Access, id: number) =>
   source(access, `/api/stream/${id}`);
+
+// Where to watch a video from: a copy made for watching, which starts much sooner than the
+// original. Saving a video to the phone still uses the original.
+export async function watchSource(access: Access, id: number): Promise<MediaSource> {
+  try {
+    const res = await fetchWithTimeout(`${access.baseUrl}/api/media/${id}/play`, { method: "POST", headers: access.headers }, WATCH_TIMEOUT_MS);
+    if (res.ok) return source(access, (await res.json()).url);
+  } catch {
+    // The original may still work, and otherwise the player says that it doesn't.
+  }
+  return streamSource(access, id); // also with a Harbor on the PC from before these copies
+}
 
 // A picture from within a movie or episode.
 export const stillSource = (access: Access, id: number) =>

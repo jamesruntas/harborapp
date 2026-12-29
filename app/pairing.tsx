@@ -55,7 +55,7 @@ export default function PairingScreen() {
       } else {
         Alert.alert(
           "Can't reach Harbor",
-          "Check that Harbor is open on your PC and that both devices are on the same Wi-Fi."
+          "Check that Harbor is open on your PC and that both devices are on the same Wi-Fi or both connected to Tailscale."
         );
       }
       setScanned(false);
@@ -80,7 +80,7 @@ export default function PairingScreen() {
 
   function handleManualSubmit() {
     if (!lanUrl.trim() || !token.trim()) {
-      Alert.alert("Missing fields", "Server URL and token are required.");
+      Alert.alert("Missing fields", "The address at home and the token are required.");
       return;
     }
     handlePairing({
@@ -155,7 +155,7 @@ export default function PairingScreen() {
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={styles.manualContainer}
         >
-          <Text style={styles.label}>Server URL (LAN)</Text>
+          <Text style={styles.label}>Address at home</Text>
           <TextInput
             style={styles.input}
             value={lanUrl}
@@ -165,12 +165,12 @@ export default function PairingScreen() {
             autoCapitalize="none"
             keyboardType="url"
           />
-          <Text style={styles.label}>Server URL (Tailscale) — optional</Text>
+          <Text style={styles.label}>Address through Tailscale (optional)</Text>
           <TextInput
             style={styles.input}
             value={tailscaleUrl}
             onChangeText={setTailscaleUrl}
-            placeholder="http://harbor"
+            placeholder="http://100.x.x.x:4242"
             placeholderTextColor={colors.tertiary}
             autoCapitalize="none"
             keyboardType="url"

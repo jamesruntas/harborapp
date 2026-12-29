@@ -1,3 +1,4 @@
+import { library } from "@/services/library";
 import { createStore } from "@/services/store";
 
 // Which photos are selected, or null when not selecting.
@@ -29,3 +30,8 @@ export function toggleGroup(ids: number[]) {
 
 export const useAllSelected = (ids: number[]) =>
   selection.use((s) => s !== null && ids.length > 0 && ids.every((id) => s.has(id)));
+
+export const useAllFavorites = () => {
+  const favorites = library.use((l) => l.favorites);
+  return selection.use((s) => s !== null && s.size > 0 && [...s].every((id) => favorites.has(id)));
+};

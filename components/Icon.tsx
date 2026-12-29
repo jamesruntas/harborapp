@@ -21,6 +21,13 @@ const NAMES = {
   offline: { ios: "wifi.slash", web: "wifi_off" },
   scan: { ios: "qrcode.viewfinder", web: "qr_code_scanner" },
   handle: { ios: "chevron.up.chevron.down", web: "unfold_more" },
+  albums: { ios: "rectangle.stack", web: "photo_album" },
+  addToAlbum: { ios: "rectangle.stack.badge.plus", web: "add_to_photos" },
+  takeOut: { ios: "rectangle.stack.badge.minus", web: "remove_circle" },
+  favorite: { ios: "heart.fill", web: "favorite" },
+  notFavorite: { ios: "heart", web: "favorite_border" },
+  add: { ios: "plus", web: "add" },
+  more: { ios: "ellipsis", web: "more_horiz" },
   locked: { ios: "lock.fill", web: "lock" },
 } as const satisfies Record<string, Extract<SymbolViewProps["name"], object>>;
 

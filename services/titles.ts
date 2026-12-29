@@ -20,11 +20,7 @@ export async function loadTitles(scan = false): Promise<void> {
     titles.set({ titles: answer.titles ?? [], loaded: true, folderSet: answer.folder_set, error: "" });
     void refreshLibrary(); // knows the address that pictures come from
   } catch (e: any) {
-    const message = e?.message ?? String(e);
-    titles.set({
-      ...titles.get(),
-      error: message === "Server unreachable" ? "Can't reach Harbor. Is it open on your PC?" : message,
-    });
+    titles.set({ ...titles.get(), error: e?.message ?? String(e) });
   }
 }
 

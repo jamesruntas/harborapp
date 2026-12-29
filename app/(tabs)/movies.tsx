@@ -17,6 +17,7 @@ import {
   MediaSource,
   MovieItem,
 } from "@/services/HarborClient";
+import { library } from "@/services/library";
 import { colors, TAB_BAR_HEIGHT } from "@/services/theme";
 
 const title = (item: MovieItem) => item.filename.replace(/\.[^.]+$/, "");
@@ -39,9 +40,11 @@ export default function MoviesTab() {
   const [playing, setPlaying] = useState<{ item: MovieItem; source: MediaSource } | null>(null);
   const card = (width - 16 * 3) / 2;
 
+  // Again after pairing, as Harbor refused everything before it.
+  const pairings = library.use((l) => l.pairings);
   useEffect(() => {
     void loadMovies(0, true);
-  }, []);
+  }, [pairings]);
 
   async function loadMovies(offset: number, replace: boolean) {
     try {
@@ -84,6 +87,7 @@ export default function MoviesTab() {
         <Message icon="movies" title="No Movies Yet" detail="Choose a movies folder in Settings in Harbor on your PC." action="Check Again" onAction={() => void loadMovies(0, true)} />
       ) : (
         <FlashList
+          key={pairings}
           data={items}
           numColumns={2}
           extraData={access}

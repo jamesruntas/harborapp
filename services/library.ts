@@ -1,5 +1,5 @@
 import { AppState } from "react-native";
-import { getAccess, getTimeline, loadCredentials, type Access } from "@/services/HarborClient";
+import { getAccess, getTimeline, loadCredentials, UnauthorizedError, type Access } from "@/services/HarborClient";
 import type { TimelineItem } from "@/services/gridLayout";
 import { fromArrays, loadLibraryCache, saveLibraryCache } from "@/services/libraryCache";
 import { createStore } from "@/services/store";
@@ -11,6 +11,8 @@ export type LibraryState = {
   version: string;
   loaded: boolean; // items are real, even if there are none
   error: string;
+  needsPairing: boolean; // Harbor refused this phone's token
+  pairings: number; // goes up after pairing, to load pictures that were refused before
   access: Access | null;
 };
 
@@ -19,6 +21,8 @@ export const library = createStore<LibraryState>({
   version: "",
   loaded: false,
   error: "",
+  needsPairing: false,
+  pairings: 0,
   access: null,
 });
 
@@ -31,14 +35,17 @@ export function refreshLibrary(): Promise<void> {
     try {
       const access = await getAccess();
       // Keep the same object while the address stays, so the pictures don't reload.
-      if (access.baseUrl !== library.get().access?.baseUrl) change({ access });
+      const shown = library.get().access;
+      if (access.baseUrl !== shown?.baseUrl || access.headers.Authorization !== shown.headers.Authorization) {
+        change({ access });
+      }
       const answer = await getTimeline(library.get().version);
       if (answer.items) {
         const next = { version: answer.version, items: fromArrays(answer.items) };
-        change({ ...next, loaded: true, error: "" });
+        change({ ...next, loaded: true, error: "", needsPairing: false });
         void saveLibraryCache(next);
       } else {
-        change({ loaded: true, error: "" });
+        change({ loaded: true, error: "", needsPairing: false });
       }
     } catch (e: any) {
       const message = e?.message ?? String(e);
@@ -49,12 +56,22 @@ export function refreshLibrary(): Promise<void> {
       }
       change({
         error: message === "Server unreachable" ? "Can't reach Harbor. Is it open on your PC?" : message,
+        needsPairing: e instanceof UnauthorizedError,
       });
     }
   })().finally(() => {
     refreshing = null;
   });
   return refreshing;
+}
+
+// After pairing again. Another Harbor has other photos, so the old ones go at once.
+export async function reloadLibrary(sameHarbor: boolean): Promise<void> {
+  await refreshing; // may still be using the old token
+  if (!sameHarbor) change({ items: [], version: "", loaded: false, access: null });
+  change({ error: "", needsPairing: false });
+  await refreshLibrary();
+  change({ pairings: library.get().pairings + 1 });
 }
 
 // Takes deleted photos out at once. The version no longer matches, so the next refresh

@@ -88,6 +88,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: 7,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.separator,
   },

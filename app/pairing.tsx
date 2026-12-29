@@ -12,7 +12,8 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
-import { PrimaryButton } from "@/components/Button";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassButton, PrimaryButton } from "@/components/Button";
 import Icon from "@/components/Icon";
 import {
   findServer,
@@ -20,12 +21,15 @@ import {
   PairingData,
   UnauthorizedError,
 } from "@/services/HarborClient";
+import { reloadLibrary } from "@/services/library";
 import { colors } from "@/services/theme";
+import { startUploads } from "@/services/uploader";
 
 type Mode = "qr" | "manual";
 
 export default function PairingScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>("qr");
   const [scanned, setScanned] = useState(false);
@@ -39,9 +43,12 @@ export default function PairingScreen() {
   async function handlePairing(data: PairingData) {
     setLoading(true);
     try {
-      await findServer(data);
-      await saveCredentials(data);
-      router.replace("/(tabs)");
+      const access = await findServer(data);
+      const same = await saveCredentials(data, access);
+      void reloadLibrary(same);
+      void startUploads();
+      if (router.canGoBack()) router.back();
+      else router.replace("/(tabs)");
     } catch (e) {
       if (e instanceof UnauthorizedError) {
         Alert.alert("Wrong token", "Harbor didn't accept that API token. Copy it again from Settings on your PC.");
@@ -99,6 +106,11 @@ export default function PairingScreen() {
         <Text style={styles.title}>Harbor</Text>
         <Text style={styles.subtitle}>Your photos, on your own PC</Text>
       </View>
+      {router.canGoBack() && (
+        <View style={[styles.back, { top: insets.top + 8 }]}>
+          <GlassButton icon="close" accessibilityLabel="Close" onPress={() => router.back()} />
+        </View>
+      )}
 
       <View style={styles.modeToggle}>
         <TouchableOpacity
@@ -184,6 +196,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
   header: { paddingTop: 84, gap: 4, paddingBottom: 24, alignItems: "center" },
+  back: { position: "absolute", left: 16 },
   title: { fontSize: 34, fontWeight: "700", marginTop: 8, color: colors.text },
   subtitle: { fontSize: 16, color: colors.secondary, marginTop: 4 },
   modeToggle: {

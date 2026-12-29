@@ -1,8 +1,10 @@
 import { ActivityIndicator, Alert, FlatList, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PrimaryButton } from "@/components/Button";
 import Icon, { type IconName } from "@/components/Icon";
 import ScreenTitle from "@/components/ScreenTitle";
+import { library } from "@/services/library";
 import { colors, TAB_BAR_HEIGHT } from "@/services/theme";
 import { recheckEverything, startUploads, useUploadState, type UploadState } from "@/services/uploader";
 
@@ -39,7 +41,9 @@ function statusIcon(s: UploadState): { name: IconName; color: string } {
 
 export default function UploadTab() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const s = useUploadState();
+  const needsPairing = library.use((l) => l.needsPairing);
   const busy = s.phase === "idle" || s.phase === "checking" || s.phase === "uploading";
   const { title, detail } = summary(s);
   const progress = s.total > 0 ? (s.done + s.failed.length + s.sent) / s.total : 0;
@@ -97,7 +101,11 @@ export default function UploadTab() {
                   Open Settings
                 </PrimaryButton>
               )}
-              {(s.phase === "waiting" || s.phase === "done") && (
+              {s.phase === "waiting" && needsPairing ? (
+                <PrimaryButton style={styles.button} onPress={() => router.push("/pairing")}>
+                  Pair Again
+                </PrimaryButton>
+              ) : (s.phase === "waiting" || s.phase === "done") && (
                 <PrimaryButton style={styles.button} onPress={() => void startUploads()}>
                   {s.phase === "waiting" ? "Try Now" : "Check for New Photos"}
                 </PrimaryButton>
@@ -115,11 +123,16 @@ export default function UploadTab() {
           </View>
         )}
         ListFooterComponent={
-          !busy && s.phase !== "noPermission" ? (
-            <Pressable style={({ pressed }) => [styles.link, pressed && styles.pressed]} onPress={confirmRecheck} accessibilityRole="button">
-              <Text style={styles.linkText}>Compare Everything Again</Text>
+          <>
+            {!busy && s.phase !== "noPermission" && (
+              <Pressable style={({ pressed }) => [styles.link, pressed && styles.pressed]} onPress={confirmRecheck} accessibilityRole="button">
+                <Text style={styles.linkText}>Compare Everything Again</Text>
+              </Pressable>
+            )}
+            <Pressable style={({ pressed }) => [styles.link, pressed && styles.pressed]} onPress={() => router.push("/pairing")} accessibilityRole="button">
+              <Text style={styles.linkText}>Pair with Harbor Again</Text>
             </Pressable>
-          ) : undefined
+          </>
         }
       />
     </View>
@@ -140,7 +153,7 @@ const styles = StyleSheet.create({
   failure: { backgroundColor: colors.surface, borderRadius: 14, padding: 14, marginTop: 8, gap: 3 },
   failureName: { color: colors.text, fontSize: 15, fontWeight: "600" },
   failureReason: { color: colors.secondary, fontSize: 14 },
-  link: { padding: 22, alignItems: "center" },
+  link: { padding: 16, alignItems: "center" },
   linkText: { color: colors.accent, fontSize: 16 },
   pressed: { opacity: 0.5 },
 });

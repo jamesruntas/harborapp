@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import * as FileSystem from "expo-file-system/legacy";
-import { clearLibraryCache } from "@/services/libraryCache";
+import { clearLibraryCache, loadLibraryCache } from "@/services/libraryCache";
 import { clearUploadMemory } from "@/services/uploadMemory";
 
 const LAN_URL_KEY = "harbor_lan_url";
@@ -43,10 +43,12 @@ export type MovieResponse = {
 
 // ── Credential storage ──────────────────────────────────────────────────────
 
-export async function saveCredentials(data: PairingData): Promise<void> {
+// Returns whether this is the Harbor the phone knew before. Another one has none of what
+// was uploaded to the previous one, so everything remembered about that is cleared.
+export async function saveCredentials(data: PairingData, access: Access): Promise<boolean> {
   const before = await SecureStore.getItemAsync(TOKEN_KEY);
-  // Another Harbor has none of what was uploaded to the previous one.
-  if (before !== data.token) {
+  const same = before === data.token || (await hasSameLibrary(access));
+  if (!same) {
     await clearUploadMemory();
     await clearLibraryCache();
   }
@@ -54,6 +56,20 @@ export async function saveCredentials(data: PairingData): Promise<void> {
   await SecureStore.setItemAsync(TAILSCALE_URL_KEY, data.tailscale_url);
   await SecureStore.setItemAsync(TOKEN_KEY, data.token);
   forgetAccess();
+  return same;
+}
+
+// Harbor can get a new token or address and still be the same one: then it has the photos
+// that this phone last saw, under the same numbers.
+async function hasSameLibrary({ baseUrl, headers }: Access): Promise<boolean> {
+  const known = await loadLibraryCache();
+  if (!known || known.items.length === 0) return false;
+  const res = await fetchWithTimeout(`${baseUrl}/api/timeline?have=${known.version}`, { headers }, LIST_TIMEOUT_MS);
+  if (!res.ok) return false;
+  const answer: TimelineResponse = await res.json();
+  if (!answer.items) return true;
+  const dates = new Map(answer.items.map(([id, date]) => [id, date]));
+  return known.items.filter((i) => dates.get(i.id) === i.date).length > known.items.length / 2;
 }
 
 export async function loadCredentials(): Promise<PairingData | null> {
@@ -78,7 +94,7 @@ export type Access = {
 
 export class UnauthorizedError extends Error {
   constructor() {
-    super("Harbor did not accept the API token");
+    super("This iPhone needs to be paired with Harbor again.");
   }
 }
 

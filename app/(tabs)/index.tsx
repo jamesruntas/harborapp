@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
-import { useNavigation } from "expo-router";
+import { useNavigation, useRouter } from "expo-router";
 import * as FileSystem from "expo-file-system/legacy";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -19,7 +19,8 @@ const COLUMNS_PATH = `${FileSystem.documentDirectory}harbor-columns.txt`;
 export default function PhotosTab() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { items, access, loaded, error } = library.use((l) => l);
+  const router = useRouter();
+  const { items, access, loaded, error, needsPairing, pairings } = library.use((l) => l);
   const selecting = useSelecting();
   const [title, setTitle] = useState("");
   const [columns, setColumns] = useState(3);
@@ -59,7 +60,15 @@ export default function PhotosTab() {
   if (!loaded || (error && items.length === 0)) {
     return (
       <View style={styles.container}>
-        {error ? (
+        {needsPairing ? (
+          <Message
+            icon="scan"
+            title="Pair This iPhone Again"
+            detail="Open Settings in Harbor on your PC, then scan the code shown there."
+            action="Scan Code"
+            onAction={() => router.push("/pairing")}
+          />
+        ) : error ? (
           <Message icon="offline" title="Can't Load Photos" detail={error} action="Try Again" onAction={() => void refreshLibrary()} />
         ) : (
           <ActivityIndicator size="large" color={colors.secondary} style={styles.container} />
@@ -84,6 +93,7 @@ export default function PhotosTab() {
   return (
     <View style={styles.container}>
       <PhotoGrid
+        key={pairings}
         ref={grid}
         items={items}
         access={access}
@@ -105,7 +115,7 @@ export default function PhotosTab() {
           <Text style={styles.title} numberOfLines={1}>
             {title || "Photos"}
           </Text>
-          {error ? (
+          {error && !needsPairing ? (
             <View style={styles.offline}>
               <Icon name="offline" size={12} color={colors.secondary} />
               <Text style={styles.subtitle} numberOfLines={1}>
@@ -116,6 +126,11 @@ export default function PhotosTab() {
         </View>
         <GlassButton label={selecting ? "Cancel" : "Select"} onPress={selecting ? stopSelecting : startSelecting} />
       </LinearGradient>
+      {needsPairing && !selecting && (
+        <View style={[styles.pair, { bottom: bottom + 14 }]} pointerEvents="box-none">
+          <GlassButton icon="scan" label="Pair This iPhone Again" onPress={() => router.push("/pairing")} />
+        </View>
+      )}
     </View>
   );
 }
@@ -123,6 +138,7 @@ export default function PhotosTab() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.background },
   bar: { position: "absolute", top: 0, left: 0, right: 0, flexDirection: "row", alignItems: "flex-start", paddingHorizontal: 16 },
+  pair: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   titles: { flex: 1, paddingTop: 1, paddingRight: 12 },
   title: { color: colors.text, fontSize: 27, fontWeight: "700", letterSpacing: 0.2 },
   offline: { flexDirection: "row", alignItems: "center", gap: 5 },

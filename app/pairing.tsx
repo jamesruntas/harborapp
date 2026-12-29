@@ -12,12 +12,15 @@ import {
 } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
+import { PrimaryButton } from "@/components/Button";
+import Icon from "@/components/Icon";
 import {
   findServer,
   saveCredentials,
   PairingData,
   UnauthorizedError,
 } from "@/services/HarborClient";
+import { colors } from "@/services/theme";
 
 type Mode = "qr" | "manual";
 
@@ -83,7 +86,7 @@ export default function PairingScreen() {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#007AFF" />
+        <ActivityIndicator size="large" color={colors.accent} />
         <Text style={styles.loadingText}>Connecting to Harbor...</Text>
       </View>
     );
@@ -92,8 +95,9 @@ export default function PairingScreen() {
   return (
     <View style={styles.container}>
       <View style={styles.header}>
+        <Icon name="photos" size={56} color={colors.accent} />
         <Text style={styles.title}>Harbor</Text>
-        <Text style={styles.subtitle}>Connect to your server</Text>
+        <Text style={styles.subtitle}>Your photos, on your own PC</Text>
       </View>
 
       <View style={styles.modeToggle}>
@@ -120,9 +124,7 @@ export default function PairingScreen() {
           {!permission?.granted ? (
             <View style={styles.centered}>
               <Text style={styles.permText}>Camera access is needed to scan the QR code.</Text>
-              <TouchableOpacity style={styles.primaryBtn} onPress={requestPermission}>
-                <Text style={styles.primaryBtnText}>Allow Camera</Text>
-              </TouchableOpacity>
+              <PrimaryButton style={styles.primary} onPress={requestPermission}>Allow Camera</PrimaryButton>
             </View>
           ) : (
             <CameraView
@@ -147,6 +149,7 @@ export default function PairingScreen() {
             value={lanUrl}
             onChangeText={setLanUrl}
             placeholder="http://192.168.1.x:4242"
+            placeholderTextColor={colors.tertiary}
             autoCapitalize="none"
             keyboardType="url"
           />
@@ -156,6 +159,7 @@ export default function PairingScreen() {
             value={tailscaleUrl}
             onChangeText={setTailscaleUrl}
             placeholder="http://harbor"
+            placeholderTextColor={colors.tertiary}
             autoCapitalize="none"
             keyboardType="url"
           />
@@ -165,12 +169,11 @@ export default function PairingScreen() {
             value={token}
             onChangeText={setToken}
             placeholder="Paste token from Harbor Settings"
+            placeholderTextColor={colors.tertiary}
             autoCapitalize="none"
             secureTextEntry
           />
-          <TouchableOpacity style={styles.primaryBtn} onPress={handleManualSubmit}>
-            <Text style={styles.primaryBtnText}>Connect</Text>
-          </TouchableOpacity>
+          <PrimaryButton style={styles.primary} onPress={handleManualSubmit}>Connect</PrimaryButton>
         </KeyboardAvoidingView>
       )}
     </View>
@@ -178,43 +181,36 @@ export default function PairingScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000" },
+  container: { flex: 1, backgroundColor: colors.background },
   centered: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
-  header: { paddingTop: 80, paddingBottom: 24, alignItems: "center" },
-  title: { fontSize: 32, fontWeight: "700", color: "#fff" },
-  subtitle: { fontSize: 16, color: "#888", marginTop: 4 },
+  header: { paddingTop: 84, gap: 4, paddingBottom: 24, alignItems: "center" },
+  title: { fontSize: 34, fontWeight: "700", marginTop: 8, color: colors.text },
+  subtitle: { fontSize: 16, color: colors.secondary, marginTop: 4 },
   modeToggle: {
     flexDirection: "row",
     marginHorizontal: 24,
     marginBottom: 24,
-    backgroundColor: "#1c1c1e",
+    backgroundColor: colors.surface,
     borderRadius: 10,
     padding: 4,
   },
   modeBtn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: "center" },
-  modeBtnActive: { backgroundColor: "#2c2c2e" },
-  modeBtnText: { color: "#888", fontWeight: "600" },
-  modeBtnTextActive: { color: "#fff" },
+  modeBtnActive: { backgroundColor: "#636366" },
+  modeBtnText: { color: colors.secondary, fontWeight: "600" },
+  modeBtnTextActive: { color: colors.text },
   qrContainer: { flex: 1, paddingHorizontal: 24 },
-  camera: { flex: 1, borderRadius: 16, overflow: "hidden" },
-  hint: { color: "#888", textAlign: "center", marginTop: 16, marginBottom: 24, fontSize: 14 },
-  permText: { color: "#fff", textAlign: "center", marginBottom: 16, fontSize: 15 },
+  camera: { flex: 1, borderRadius: 26, overflow: "hidden" },
+  hint: { color: colors.secondary, textAlign: "center", marginTop: 16, marginBottom: 24, fontSize: 14 },
+  permText: { color: colors.text, textAlign: "center", marginBottom: 16, fontSize: 15 },
   manualContainer: { flex: 1, paddingHorizontal: 24 },
-  label: { color: "#888", fontSize: 13, marginBottom: 4, marginTop: 16 },
+  label: { color: colors.secondary, fontSize: 13, marginBottom: 4, marginTop: 16 },
   input: {
-    backgroundColor: "#1c1c1e",
-    color: "#fff",
+    backgroundColor: colors.surface,
+    color: colors.text,
     borderRadius: 10,
     padding: 14,
     fontSize: 15,
   },
-  primaryBtn: {
-    backgroundColor: "#007AFF",
-    borderRadius: 12,
-    padding: 16,
-    alignItems: "center",
-    marginTop: 24,
-  },
-  primaryBtnText: { color: "#fff", fontWeight: "700", fontSize: 16 },
-  loadingText: { color: "#888", marginTop: 12 },
+  primary: { marginTop: 24 },
+  loadingText: { color: colors.secondary, marginTop: 12 },
 });

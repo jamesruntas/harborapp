@@ -2,6 +2,7 @@ import { StyleSheet, StyleProp, Text, View, ViewStyle } from "react-native";
 import { useEvent } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { MediaSource } from "@/services/HarborClient";
+import { colors } from "@/services/theme";
 
 type Props = {
   source: MediaSource;
@@ -27,5 +28,5 @@ export default function VideoPlayer({ source, style }: Props) {
 
 const styles = StyleSheet.create({
   error: { justifyContent: "center", padding: 24 },
-  errorText: { color: "#888", textAlign: "center", fontSize: 15 },
+  errorText: { color: colors.secondary, textAlign: "center", fontSize: 15 },
 });

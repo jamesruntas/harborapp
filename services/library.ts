@@ -1,0 +1,110 @@
+import { AppState } from "react-native";
+import { getAccess, getTimeline, loadCredentials, type Access } from "@/services/HarborClient";
+import type { TimelineItem } from "@/services/gridLayout";
+import { fromArrays, loadLibraryCache, saveLibraryCache } from "@/services/libraryCache";
+import { createStore } from "@/services/store";
+import { getUploadState, subscribeToUploads } from "@/services/uploader";
+
+// Every photo and video Harbor has, as shown in the grid.
+export type LibraryState = {
+  items: TimelineItem[];
+  version: string;
+  loaded: boolean; // items are real, even if there are none
+  error: string;
+  access: Access | null;
+};
+
+export const library = createStore<LibraryState>({
+  items: [],
+  version: "",
+  loaded: false,
+  error: "",
+  access: null,
+});
+
+const change = (part: Partial<LibraryState>) => library.set({ ...library.get(), ...part });
+
+let refreshing: Promise<void> | null = null;
+
+export function refreshLibrary(): Promise<void> {
+  refreshing ??= (async () => {
+    try {
+      const access = await getAccess();
+      // Keep the same object while the address stays, so the pictures don't reload.
+      if (access.baseUrl !== library.get().access?.baseUrl) change({ access });
+      const answer = await getTimeline(library.get().version);
+      if (answer.items) {
+        const next = { version: answer.version, items: fromArrays(answer.items) };
+        change({ ...next, loaded: true, error: "" });
+        void saveLibraryCache(next);
+      } else {
+        change({ loaded: true, error: "" });
+      }
+    } catch (e: any) {
+      const message = e?.message ?? String(e);
+      if (!library.get().access) {
+        // Pictures seen before are on the phone, and are found by Harbor's usual address.
+        const creds = await loadCredentials();
+        if (creds) change({ access: { baseUrl: creds.lan_url, headers: { Authorization: `Bearer ${creds.token}` }, onLan: true } });
+      }
+      change({
+        error: message === "Server unreachable" ? "Can't reach Harbor. Is it open on your PC?" : message,
+      });
+    }
+  })().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+// Takes deleted photos out at once. The version no longer matches, so the next refresh
+// fetches the list again.
+export function removeFromLibrary(ids: Iterable<number>) {
+  const gone = new Set(ids);
+  const items = library.get().items.filter((i) => !gone.has(i.id));
+  change({ items, version: "" });
+  void saveLibraryCache({ items, version: "" });
+}
+
+const UPLOAD_REFRESH_MS = 15_000;
+const RETRY_MS = 10_000;
+
+// Loads the library and keeps it current while the app is open.
+export function keepLibraryFresh(): () => void {
+  let active = true;
+  (async () => {
+    if (!library.get().loaded) {
+      const cached = await loadLibraryCache();
+      if (cached && active && !library.get().loaded) change({ ...cached, loaded: true });
+    }
+    if (active) await refreshLibrary();
+  })();
+
+  const appState = AppState.addEventListener("change", (s) => {
+    if (s === "active") void refreshLibrary();
+  });
+  // New photos from this phone show up while they are being uploaded.
+  let seen = getUploadState().uploaded;
+  let refreshedAt = 0;
+  const unsubscribe = subscribeToUploads(() => {
+    const { uploaded, phase } = getUploadState();
+    if (uploaded === seen) return;
+    if (phase === "uploading" && Date.now() - refreshedAt < UPLOAD_REFRESH_MS) return;
+    seen = uploaded;
+    refreshedAt = Date.now();
+    if (uploaded > 0) void refreshLibrary();
+  });
+  const retry = setInterval(() => {
+    if (library.get().error && AppState.currentState === "active") void refreshLibrary();
+  }, RETRY_MS);
+  return () => {
+    active = false;
+    clearInterval(retry);
+    appState.remove();
+    unsubscribe();
+  };
+}
+
+// Width divided by height of pictures that have been on screen. The viewer needs it to
+// grow a square thumbnail into the whole photo.
+export const aspectRatios = new Map<number, number>();

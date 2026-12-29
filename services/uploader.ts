@@ -17,6 +17,7 @@ import {
   clearUploadMemory,
   loadUploadMemory,
   saveUploadMemory,
+  withPhoneLibrary,
   type UploadMemory,
 } from "@/services/uploadMemory";
 
@@ -57,7 +58,7 @@ function set(change: Partial<UploadState>) {
   listeners.forEach((l) => l());
 }
 
-function subscribe(listener: () => void) {
+export function subscribeToUploads(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -65,11 +66,11 @@ function subscribe(listener: () => void) {
 }
 
 export const getUploadState = () => state;
-export const useUploadState = () => useSyncExternalStore(subscribe, getUploadState);
+export const useUploadState = () => useSyncExternalStore(subscribeToUploads, getUploadState);
 
 // Photos still to go. Changes far less often than the full state.
 export const useUploadsLeft = () =>
-  useSyncExternalStore(subscribe, () =>
+  useSyncExternalStore(subscribeToUploads, () =>
     state.phase === "uploading" ? state.total - state.done - state.failed.length : 0
   );
 
@@ -138,7 +139,7 @@ const ICLOUD_TIMEOUT_MS = 10 * 60_000;
 
 const takenAt = (a: MediaLibrary.Asset) =>
   Math.round(a.creationTime || a.modificationTime || Date.now());
-const modifiedAt = (a: MediaLibrary.Asset) => Math.round(a.modificationTime || 0);
+export const modifiedAt = (a: MediaLibrary.Asset) => Math.round(a.modificationTime || 0);
 
 async function run() {
   set({ ...initial, phase: "checking" });
@@ -159,7 +160,7 @@ async function run() {
     const save = async (force = false) => {
       if (!force && Date.now() - savedAt < SAVE_EVERY_MS) return;
       savedAt = Date.now();
-      await saveUploadMemory(memory);
+      await saveUploadMemory();
     };
 
     const queue = await findNew(memory);
@@ -218,13 +219,16 @@ async function findNew(memory: UploadMemory): Promise<QueueItem[]> {
   const queue: QueueItem[] = [];
   let after: string | undefined;
   for (;;) {
-    const page = await MediaLibrary.getAssetsAsync({
-      mediaType: ["photo", "video"],
-      sortBy: MediaLibrary.SortBy.creationTime,
-      first: PAGE_SIZE,
-      after,
+    // Not while a photo from Harbor is being saved: it must be remembered first.
+    const { page, unknown } = await withPhoneLibrary(async () => {
+      const page = await MediaLibrary.getAssetsAsync({
+        mediaType: ["photo", "video"],
+        sortBy: MediaLibrary.SortBy.creationTime,
+        first: PAGE_SIZE,
+        after,
+      });
+      return { page, unknown: page.assets.filter((a) => memory[a.id] === undefined) };
     });
-    const unknown = page.assets.filter((a) => memory[a.id] === undefined);
     const answers = unknown.length
       ? await ask(unknown.map((a) => ({ name: a.filename, taken: takenAt(a) })))
       : [];

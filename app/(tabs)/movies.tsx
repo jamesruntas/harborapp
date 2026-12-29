@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  Image,
-  TouchableOpacity,
-  StyleSheet,
-  ActivityIndicator,
-  SafeAreaView,
-  Modal,
-} from "react-native";
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { FlashList } from "@shopify/flash-list";
+import { Image } from "expo-image";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { GlassButton } from "@/components/Button";
+import Icon from "@/components/Icon";
+import Message from "@/components/Message";
+import ScreenTitle from "@/components/ScreenTitle";
+import VideoPlayer from "@/components/VideoPlayer";
 import {
   getMovies,
   getAccess,
@@ -19,28 +17,38 @@ import {
   MediaSource,
   MovieItem,
 } from "@/services/HarborClient";
-import VideoPlayer from "@/components/VideoPlayer";
+import { colors, TAB_BAR_HEIGHT } from "@/services/theme";
+
+const title = (item: MovieItem) => item.filename.replace(/\.[^.]+$/, "");
+
+function formatSize(bytes: number) {
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+}
 
 export default function MoviesTab() {
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
   const [items, setItems] = useState<MovieItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [access, setAccess] = useState<Access | null>(null);
   const [playing, setPlaying] = useState<{ item: MovieItem; source: MediaSource } | null>(null);
+  const card = (width - 16 * 3) / 2;
 
   useEffect(() => {
-    loadMovies(0, true);
+    void loadMovies(0, true);
   }, []);
 
   async function loadMovies(offset: number, replace: boolean) {
     try {
-      replace ? setLoading(true) : setLoadingMore(true);
+      if (!replace) setLoadingMore(true);
       const res = await getMovies(offset);
       setTotal(res.total);
-      const next = replace ? res.items : [...items, ...res.items];
-      setItems(next);
+      setItems((before) => (replace ? res.items : [...before, ...res.items]) ?? []);
       setAccess(await getAccess());
       setError("");
     } catch (e: any) {
@@ -51,6 +59,12 @@ export default function MoviesTab() {
     }
   }
 
+  async function refresh() {
+    setRefreshing(true);
+    await loadMovies(0, true);
+    setRefreshing(false);
+  }
+
   async function openMovie(item: MovieItem) {
     try {
       setPlaying({ item, source: movieStreamSource(await getAccess(), item.id) });
@@ -59,98 +73,80 @@ export default function MoviesTab() {
     }
   }
 
-  function formatSize(bytes: number) {
-    const gb = bytes / 1024 ** 3;
-    return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`;
-  }
-
   return (
-    <SafeAreaView style={styles.container}>
-      <Text style={styles.screenTitle}>Movies & TV</Text>
-
+    <View style={styles.container}>
+      <ScreenTitle>Movies</ScreenTitle>
       {loading ? (
-        <View style={styles.centered}>
-          <ActivityIndicator size="large" color="#007AFF" />
-        </View>
+        <ActivityIndicator size="large" color={colors.secondary} style={styles.container} />
       ) : error ? (
-        <View style={styles.centered}>
-          <Text style={styles.errorText}>{error}</Text>
-          <TouchableOpacity onPress={() => loadMovies(0, true)}>
-            <Text style={styles.retryText}>Retry</Text>
-          </TouchableOpacity>
-        </View>
+        <Message icon="offline" title="Can't Load Movies" detail={error} action="Try Again" onAction={() => void loadMovies(0, true)} />
+      ) : items.length === 0 ? (
+        <Message icon="movies" title="No Movies Yet" detail="Choose a movies folder in Settings in Harbor on your PC." action="Check Again" onAction={() => void loadMovies(0, true)} />
       ) : (
         <FlashList
           data={items}
+          numColumns={2}
           extraData={access}
           keyExtractor={(item) => String(item.id)}
+          contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 16 }}
+          refreshing={refreshing}
+          onRefresh={refresh}
           onEndReached={() => {
-            if (!loadingMore && items.length < total) loadMovies(items.length, false);
+            if (!loadingMore && items.length < total) void loadMovies(items.length, false);
           }}
           onEndReachedThreshold={0.5}
-          ListFooterComponent={
-            loadingMore ? <ActivityIndicator color="#007AFF" style={{ margin: 16 }} /> : null
-          }
+          ListFooterComponent={loadingMore ? <ActivityIndicator color={colors.secondary} style={styles.more} /> : null}
           renderItem={({ item }) => (
-            <TouchableOpacity style={styles.row} onPress={() => openMovie(item)}>
-              <View style={styles.thumb}>
-                {access ? (
-                  <Image source={movieThumbnailSource(access, item.id)} style={styles.thumbImg} />
-                ) : (
-                  <View style={[styles.thumbImg, styles.thumbPlaceholder]} />
+            <Pressable
+              onPress={() => void openMovie(item)}
+              accessibilityRole="button"
+              accessibilityLabel={title(item)}
+              style={({ pressed }) => [styles.card, { width: card }, pressed && styles.pressed]}
+            >
+              <View style={[styles.poster, { height: (card * 9) / 16 }]}>
+                {access && (
+                  <Image source={movieThumbnailSource(access, item.id)} recyclingKey={String(item.id)} contentFit="cover" transition={150} style={StyleSheet.absoluteFill} />
                 )}
-                <View style={styles.playOverlay}>
-                  <Text style={styles.playIcon}>▶</Text>
+                <View style={styles.play}>
+                  <Icon name="play" size={16} />
                 </View>
               </View>
-              <View style={styles.info}>
-                <Text style={styles.filename} numberOfLines={2}>
-                  {item.filename.replace(/\.[^.]+$/, "")}
-                </Text>
-                <Text style={styles.meta}>{formatSize(item.size)}</Text>
-              </View>
-            </TouchableOpacity>
+              <Text style={styles.name} numberOfLines={2}>
+                {title(item)}
+              </Text>
+              <Text style={styles.size}>{formatSize(item.size)}</Text>
+            </Pressable>
           )}
         />
       )}
 
       <Modal visible={!!playing} animationType="slide" onRequestClose={() => setPlaying(null)}>
         <View style={styles.player}>
-          <TouchableOpacity style={styles.playerClose} onPress={() => setPlaying(null)}>
-            <Text style={styles.playerCloseText}>✕  {playing?.item.filename.replace(/\.[^.]+$/, "")}</Text>
-          </TouchableOpacity>
-          {playing && (
-            <VideoPlayer source={playing.source} style={styles.video} />
-          )}
+          <View style={[styles.playerBar, { paddingTop: insets.top + 6 }]}>
+            <GlassButton icon="close" accessibilityLabel="Close" onPress={() => setPlaying(null)} />
+            <Text style={styles.playerTitle} numberOfLines={1}>
+              {playing ? title(playing.item) : ""}
+            </Text>
+            <View style={styles.balance} />
+          </View>
+          {playing && <VideoPlayer source={playing.source} style={styles.container} />}
         </View>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000" },
-  screenTitle: { color: "#fff", fontSize: 22, fontWeight: "700", padding: 16, paddingBottom: 8 },
-  centered: { flex: 1, justifyContent: "center", alignItems: "center" },
-  errorText: { color: "#ff453a", marginBottom: 8 },
-  retryText: { color: "#007AFF", fontSize: 15 },
-  row: { flexDirection: "row", padding: 12, alignItems: "center" },
-  thumb: { width: 120, height: 68, borderRadius: 8, overflow: "hidden", position: "relative" },
-  thumbImg: { width: 120, height: 68 },
-  thumbPlaceholder: { backgroundColor: "#1c1c1e" },
-  playOverlay: {
-    position: "absolute",
-    inset: 0,
-    justifyContent: "center",
-    alignItems: "center",
-    backgroundColor: "rgba(0,0,0,0.3)",
-  },
-  playIcon: { color: "#fff", fontSize: 20 },
-  info: { flex: 1, marginLeft: 12 },
-  filename: { color: "#fff", fontSize: 15, fontWeight: "600" },
-  meta: { color: "#888", fontSize: 13, marginTop: 4 },
+  container: { flex: 1 },
+  card: { marginHorizontal: 8, marginBottom: 20 },
+  pressed: { opacity: 0.6 },
+  poster: { borderRadius: 12, overflow: "hidden", backgroundColor: colors.surface, alignItems: "center", justifyContent: "center" },
+  play: { width: 38, height: 38, borderRadius: 19, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" },
+  name: { color: colors.text, fontSize: 15, fontWeight: "600", marginTop: 8 },
+  size: { color: colors.secondary, fontSize: 13, marginTop: 2 },
+  more: { margin: 16 },
   player: { flex: 1, backgroundColor: "#000" },
-  playerClose: { paddingTop: 60, paddingHorizontal: 20, paddingBottom: 12 },
-  playerCloseText: { color: "#fff", fontSize: 16 },
-  video: { flex: 1 },
+  playerBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingBottom: 10, gap: 12 },
+  playerTitle: { flex: 1, color: colors.text, fontSize: 16, fontWeight: "600", textAlign: "center" },
+  balance: { width: 36 },
 });

@@ -1,5 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import * as FileSystem from "expo-file-system/legacy";
+import { clearLibraryCache } from "@/services/libraryCache";
 import { clearUploadMemory } from "@/services/uploadMemory";
 
 const LAN_URL_KEY = "harbor_lan_url";
@@ -14,25 +15,18 @@ export type PairingData = {
   token: string;
 };
 
-export type MediaItem = {
+export type MediaDetails = {
   id: number;
   filename: string;
   date_taken: string;
-  latitude?: number;
-  longitude?: number;
-  make?: string;
-  model?: string;
+  taken: number; // capture time, milliseconds since 1970
+  size: number;
 };
 
-export type MediaResponse = {
-  total: number;
-  items: MediaItem[];
-};
-
-export type MonthBucket = {
-  year: number;
-  month: number;
-  count: number;
+export type TimelineResponse = {
+  version: string;
+  unchanged?: boolean;
+  items?: [id: number, date: string, kind: number][];
 };
 
 export type MovieItem = {
@@ -52,7 +46,10 @@ export type MovieResponse = {
 export async function saveCredentials(data: PairingData): Promise<void> {
   const before = await SecureStore.getItemAsync(TOKEN_KEY);
   // Another Harbor has none of what was uploaded to the previous one.
-  if (before !== data.token) await clearUploadMemory();
+  if (before !== data.token) {
+    await clearUploadMemory();
+    await clearLibraryCache();
+  }
   await SecureStore.setItemAsync(LAN_URL_KEY, data.lan_url);
   await SecureStore.setItemAsync(TAILSCALE_URL_KEY, data.tailscale_url);
   await SecureStore.setItemAsync(TOKEN_KEY, data.token);
@@ -154,10 +151,10 @@ export async function getAccess(): Promise<Access> {
   return pending;
 }
 
-async function harborGet(path: string): Promise<Response> {
+async function harborGet(path: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
   const get = async () => {
     const { baseUrl, headers } = await getAccess();
-    return fetchWithTimeout(`${baseUrl}${path}`, { headers }, REQUEST_TIMEOUT_MS);
+    return fetchWithTimeout(`${baseUrl}${path}`, { headers }, timeoutMs);
   };
   try {
     return await get();
@@ -170,21 +167,39 @@ async function harborGet(path: string): Promise<Response> {
 
 // ── API methods ──────────────────────────────────────────────────────────────
 
-export async function getMedia(
-  year = 0,
-  month = 0,
-  offset = 0
-): Promise<MediaResponse> {
-  const res = await harborGet(
-    `/api/media?year=${year}&month=${month}&offset=${offset}`
-  );
-  if (!res.ok) throw new Error(`getMedia failed: ${res.status}`);
+const LIST_TIMEOUT_MS = 30_000;
+
+// Every photo and video, newest first, unless nothing changed since that version.
+export async function getTimeline(have: string): Promise<TimelineResponse> {
+  const res = await harborGet(`/api/timeline?have=${have}`, LIST_TIMEOUT_MS);
+  if (res.status === 404) {
+    throw new Error("Harbor on your PC needs an update. Close it there and open it again.");
+  }
+  if (!res.ok) throw new HttpError(res.status, await res.text());
   return res.json();
 }
 
-export async function getMonths(): Promise<MonthBucket[]> {
-  const res = await harborGet("/api/months");
-  if (!res.ok) throw new Error(`getMonths failed: ${res.status}`);
+export async function getDetails(id: number): Promise<MediaDetails> {
+  const res = await harborGet(`/api/media/${id}`);
+  if (!res.ok) throw new HttpError(res.status, await res.text());
+  return res.json();
+}
+
+const DELETE_TIMEOUT_MS = 120_000;
+
+// Moves photos and videos to the PC's Recycle Bin. Returns the ids that are gone.
+export async function deleteMedia(ids: number[]): Promise<{ deleted: number[]; failed: { id: number; error: string }[] }> {
+  const { baseUrl, headers } = await getAccess();
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/media/delete`,
+    {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids }),
+    },
+    DELETE_TIMEOUT_MS
+  );
+  if (!res.ok) throw new HttpError(res.status, await res.text());
   return res.json();
 }
 
@@ -256,25 +271,33 @@ export async function uploadFile(
   return JSON.parse(res.body).status !== "duplicate";
 }
 
-// Sources for <Image> and <Video>, which make their own HTTP requests.
-export type MediaSource = { uri: string; headers: { Authorization: string } };
+// Sources for <Image> and <VideoView>, which make their own HTTP requests.
+export type MediaSource = {
+  uri: string;
+  headers: { Authorization: string };
+  cacheKey?: string; // the same picture at home and through Tailscale
+};
 
-function source({ baseUrl, headers }: Access, path: string): MediaSource {
-  return { uri: `${baseUrl}${path}`, headers };
+function source({ baseUrl, headers }: Access, path: string, cacheKey?: string): MediaSource {
+  return { uri: `${baseUrl}${path}`, headers, cacheKey };
 }
 
 export const thumbnailSource = (access: Access, id: number) =>
-  source(access, `/api/thumbnail/${id}`);
+  source(access, `/api/thumbnail/${id}`, `small-${id}`);
+
+// Sharp enough for two to four columns.
+export const largeThumbnailSource = (access: Access, id: number) =>
+  source(access, `/api/thumbnail/${id}?size=large`, `large-${id}`);
 
 // Screen-sized JPEG of a photo — much smaller than the original.
 export const previewSource = (access: Access, id: number) =>
-  source(access, `/api/preview/${id}`);
+  source(access, `/api/preview/${id}`, `preview-${id}`);
 
 export const streamSource = (access: Access, id: number) =>
   source(access, `/api/stream/${id}`);
 
 export const movieThumbnailSource = (access: Access, id: number) =>
-  source(access, `/api/movies/thumbnail/${id}`);
+  source(access, `/api/movies/thumbnail/${id}`, `movie-${id}`);
 
 export const movieStreamSource = (access: Access, id: number) =>
   source(access, `/api/movies/stream/${id}`);

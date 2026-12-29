@@ -1,14 +1,9 @@
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Linking,
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { ActivityIndicator, Alert, FlatList, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PrimaryButton } from "@/components/Button";
+import Icon, { type IconName } from "@/components/Icon";
+import ScreenTitle from "@/components/ScreenTitle";
+import { colors, TAB_BAR_HEIGHT } from "@/services/theme";
 import { recheckEverything, startUploads, useUploadState, type UploadState } from "@/services/uploader";
 
 function summary(s: UploadState): { title: string; detail: string } {
@@ -35,7 +30,15 @@ function summary(s: UploadState): { title: string; detail: string } {
   }
 }
 
+function statusIcon(s: UploadState): { name: IconName; color: string } {
+  if (s.phase === "done") return s.failed.length > 0 ? { name: "problem", color: "#FFD60A" } : { name: "done", color: "#30D158" };
+  if (s.phase === "waiting") return { name: "offline", color: colors.secondary };
+  if (s.phase === "noPermission") return { name: "locked", color: colors.secondary };
+  return { name: "upload", color: colors.accent };
+}
+
 export default function UploadTab() {
+  const insets = useSafeAreaInsets();
   const s = useUploadState();
   const busy = s.phase === "idle" || s.phase === "checking" || s.phase === "uploading";
   const { title, detail } = summary(s);
@@ -53,83 +56,91 @@ export default function UploadTab() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Text style={styles.screenTitle}>Upload</Text>
-
-      <View style={styles.card}>
-        <View style={styles.titleRow}>
-          <Text style={styles.title}>{title}</Text>
-          {busy && <ActivityIndicator color="#888" />}
-        </View>
-        {s.phase === "uploading" && (
-          <>
-            <View style={styles.track}>
-              <View style={[styles.fill, { width: `${Math.min(progress, 1) * 100}%` }]} />
-            </View>
-            <Text style={styles.detail} numberOfLines={1}>
-              {s.current ? `${s.current} · ${Math.round(s.sent * 100)}%` : "Getting the next photo…"}
-            </Text>
-          </>
-        )}
-        <Text style={styles.detail}>{detail}</Text>
-        {s.limited && (
-          <Text style={styles.detail}>
-            Harbor can only see the photos you selected. Allow all photos in Settings to upload everything.
-          </Text>
-        )}
-        {s.skipped > 0 && (
-          <Text style={styles.detail}>
-            {s.skipped} left out: Snapchat chat media, or a file type Harbor can't show.
-          </Text>
-        )}
-
-        {(s.phase === "noPermission" || s.limited) && (
-          <TouchableOpacity style={styles.button} onPress={() => void Linking.openSettings()}>
-            <Text style={styles.buttonText}>Open Settings</Text>
-          </TouchableOpacity>
-        )}
-        {(s.phase === "waiting" || s.phase === "done") && (
-          <TouchableOpacity style={styles.button} onPress={() => void startUploads()}>
-            <Text style={styles.buttonText}>{s.phase === "waiting" ? "Try now" : "Check for new photos"}</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+    <View style={styles.container}>
+      <ScreenTitle>Upload</ScreenTitle>
 
       <FlatList
-        style={styles.list}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 16 }}
         data={s.failed}
         keyExtractor={(_, i) => String(i)}
+        ListHeaderComponent={
+          <>
+            <View style={styles.card}>
+              <Icon {...statusIcon(s)} size={54} />
+              <View style={styles.titleRow}>
+                <Text style={styles.title}>{title}</Text>
+                {busy && s.phase !== "uploading" && <ActivityIndicator color={colors.secondary} />}
+              </View>
+              {s.phase === "uploading" && (
+                <>
+                  <View style={styles.track}>
+                    <View style={[styles.fill, { width: `${Math.min(progress, 1) * 100}%` }]} />
+                  </View>
+                  <Text style={styles.file} numberOfLines={1}>
+                    {s.current ? `${s.current} · ${Math.round(s.sent * 100)}%` : "Getting the next photo…"}
+                  </Text>
+                </>
+              )}
+              <Text style={styles.detail}>{detail}</Text>
+              {s.limited && (
+                <Text style={styles.detail}>
+                  Harbor can only see the photos you selected. Allow all photos in Settings to upload everything.
+                </Text>
+              )}
+              {s.skipped > 0 && (
+                <Text style={styles.detail}>
+                  {s.skipped} left out: Snapchat chat media, or a file type Harbor can't show.
+                </Text>
+              )}
+              {(s.phase === "noPermission" || s.limited) && (
+                <PrimaryButton style={styles.button} onPress={() => void Linking.openSettings()}>
+                  Open Settings
+                </PrimaryButton>
+              )}
+              {(s.phase === "waiting" || s.phase === "done") && (
+                <PrimaryButton style={styles.button} onPress={() => void startUploads()}>
+                  {s.phase === "waiting" ? "Try Now" : "Check for New Photos"}
+                </PrimaryButton>
+              )}
+            </View>
+            {s.failed.length > 0 && <Text style={styles.section}>NOT UPLOADED</Text>}
+          </>
+        }
         renderItem={({ item }) => (
           <View style={styles.failure}>
-            <Text style={styles.failureName} numberOfLines={1}>{item.name}</Text>
-            <Text style={styles.detail}>{item.reason}</Text>
+            <Text style={styles.failureName} numberOfLines={1}>
+              {item.name}
+            </Text>
+            <Text style={styles.failureReason}>{item.reason}</Text>
           </View>
         )}
+        ListFooterComponent={
+          !busy && s.phase !== "noPermission" ? (
+            <Pressable style={({ pressed }) => [styles.link, pressed && styles.pressed]} onPress={confirmRecheck} accessibilityRole="button">
+              <Text style={styles.linkText}>Compare Everything Again</Text>
+            </Pressable>
+          ) : undefined
+        }
       />
-
-      {!busy && s.phase !== "noPermission" && (
-        <TouchableOpacity style={styles.link} onPress={confirmRecheck}>
-          <Text style={styles.linkText}>Compare everything again</Text>
-        </TouchableOpacity>
-      )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#000" },
-  screenTitle: { color: "#fff", fontSize: 22, fontWeight: "700", padding: 16, paddingBottom: 8 },
-  card: { backgroundColor: "#1c1c1e", borderRadius: 14, marginHorizontal: 16, padding: 16, gap: 10 },
-  titleRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  title: { color: "#fff", fontSize: 17, fontWeight: "600", flexShrink: 1 },
-  detail: { color: "#999", fontSize: 14, lineHeight: 20 },
-  track: { height: 6, borderRadius: 3, backgroundColor: "#3a3a3c", overflow: "hidden" },
-  fill: { height: 6, borderRadius: 3, backgroundColor: "#007AFF" },
-  button: { backgroundColor: "#007AFF", borderRadius: 12, paddingVertical: 12, alignItems: "center", marginTop: 4 },
-  buttonText: { color: "#fff", fontWeight: "700", fontSize: 15 },
-  list: { flex: 1, marginTop: 8 },
-  failure: { paddingHorizontal: 16, paddingVertical: 8 },
-  failureName: { color: "#fff", fontSize: 14 },
-  link: { padding: 16, alignItems: "center" },
-  linkText: { color: "#007AFF", fontSize: 15 },
+  container: { flex: 1, backgroundColor: colors.background },
+  card: { backgroundColor: colors.surface, borderRadius: 22, padding: 24, gap: 12, alignItems: "center" },
+  titleRow: { flexDirection: "row", gap: 10, alignItems: "center", marginTop: 4 },
+  title: { color: colors.text, fontSize: 21, fontWeight: "700", textAlign: "center", flexShrink: 1, fontVariant: ["tabular-nums"] },
+  detail: { color: colors.secondary, fontSize: 15, lineHeight: 21, textAlign: "center" },
+  file: { color: colors.secondary, fontSize: 13, fontVariant: ["tabular-nums"] },
+  track: { alignSelf: "stretch", height: 6, borderRadius: 3, backgroundColor: colors.raised, overflow: "hidden" },
+  fill: { height: 6, borderRadius: 3, backgroundColor: colors.accent },
+  button: { alignSelf: "stretch", marginTop: 8 },
+  section: { color: colors.secondary, fontSize: 13, marginTop: 26, marginBottom: 6, marginLeft: 4 },
+  failure: { backgroundColor: colors.surface, borderRadius: 14, padding: 14, marginTop: 8, gap: 3 },
+  failureName: { color: colors.text, fontSize: 15, fontWeight: "600" },
+  failureReason: { color: colors.secondary, fontSize: 14 },
+  link: { padding: 22, alignItems: "center" },
+  linkText: { color: colors.accent, fontSize: 16 },
+  pressed: { opacity: 0.5 },
 });

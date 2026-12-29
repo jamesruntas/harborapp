@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
+import { StyleSheet } from "react-native";
 import { Stack, useRouter, useSegments } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import ToastHost from "@/components/ToastHost";
+import ViewerHost from "@/components/Viewer";
 import { loadCredentials } from "@/services/HarborClient";
+import { colors } from "@/services/theme";
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
@@ -29,9 +35,18 @@ export default function RootLayout() {
   }, [ready, paired, segments]);
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="pairing" />
-    </Stack>
+    <GestureHandlerRootView style={styles.root}>
+      <StatusBar style="light" />
+      <Stack screenOptions={{ headerShown: false, contentStyle: styles.root }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="pairing" />
+      </Stack>
+      <ViewerHost />
+      <ToastHost />
+    </GestureHandlerRootView>
   );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.background },
+});

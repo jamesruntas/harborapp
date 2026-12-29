@@ -57,3 +57,7 @@ The app uses the home network when it can and Tailscale otherwise. Photos and vi
 
 - Uploading in the background, which needs an Apple Developer account
 - Continuing a movie or episode where you stopped
+
+## License
+
+[MIT](LICENSE)

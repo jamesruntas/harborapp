@@ -13,11 +13,15 @@ function summary(s: UploadState): { title: string; detail: string } {
     case "idle":
     case "checking":
       return { title: "Looking for new photos…", detail: "Comparing your camera roll with Harbor." };
-    case "uploading":
+    case "uploading": {
+      const next = s.done + s.failed.length + 1;
+      if (next <= s.added) return { title: `Uploading ${next} of ${s.added}`, detail: "Keep Harbor open until this is finished." };
+      const changed = s.total - s.added;
       return {
-        title: `Uploading ${Math.min(s.done + s.failed.length + 1, s.total)} of ${s.total}`,
-        detail: "Keep Harbor open until this is finished.",
+        title: `Checking ${Math.min(next - s.added, changed)} of ${changed}`,
+        detail: "These are on your PC already, but their date changed on this iPhone. Only the ones you edited are sent.",
       };
+    }
     case "waiting":
       return { title: "Upload is waiting", detail: `${s.message}\nHarbor tries again every 30 seconds.` };
     case "noPermission":

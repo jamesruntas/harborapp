@@ -29,16 +29,35 @@ export type TimelineResponse = {
   items?: [id: number, date: string, kind: number][];
 };
 
-export type MovieItem = {
+export type Video = {
   id: number;
-  filename: string;
-  size: number;
-  modified_at: string;
+  title: string; // empty for an episode without a name
+  group?: string; // what several extras have in common
+  number?: number; // the episode
+  last?: number; // the last one, for a file with several episodes
+  seconds?: number;
+  broken?: boolean; // an unfinished or damaged file
 };
 
-export type MovieResponse = {
-  total: number;
-  items: MovieItem[];
+export type Season = {
+  number: number; // 0 for specials
+  cover?: string;
+  episodes: Video[];
+};
+
+// A show or a movie. poster (upright) and backdrop (wide) are versions of its pictures;
+// still is a video to show a picture from instead.
+export type Title = {
+  key: string;
+  kind: "show" | "movie";
+  title: string;
+  year?: number;
+  poster?: string;
+  backdrop?: string;
+  still?: number;
+  movie?: Video;
+  seasons?: Season[];
+  extras?: Video[];
 };
 
 // ── Credential storage ──────────────────────────────────────────────────────
@@ -184,12 +203,13 @@ async function harborGet(path: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<
 // ── API methods ──────────────────────────────────────────────────────────────
 
 const LIST_TIMEOUT_MS = 30_000;
+const NEEDS_UPDATE = "Harbor on your PC needs an update. Close it there and open it again.";
 
 // Every photo and video, newest first, unless nothing changed since that version.
 export async function getTimeline(have: string): Promise<TimelineResponse> {
   const res = await harborGet(`/api/timeline?have=${have}`, LIST_TIMEOUT_MS);
   if (res.status === 404) {
-    throw new Error("Harbor on your PC needs an update. Close it there and open it again.");
+    throw new Error(NEEDS_UPDATE);
   }
   if (!res.ok) throw new HttpError(res.status, await res.text());
   return res.json();
@@ -219,10 +239,41 @@ export async function deleteMedia(ids: number[]): Promise<{ deleted: number[]; f
   return res.json();
 }
 
-export async function getMovies(offset = 0): Promise<MovieResponse> {
-  const res = await harborGet(`/api/movies?offset=${offset}`);
-  if (!res.ok) throw new Error(`getMovies failed: ${res.status}`);
+export async function getTitles(): Promise<{ titles: Title[]; folder_set: boolean }> {
+  const res = await harborGet("/api/movies/library", LIST_TIMEOUT_MS);
+  if (res.status === 404) throw new Error(NEEDS_UPDATE);
+  if (!res.ok) throw new HttpError(res.status, await res.text());
   return res.json();
+}
+
+const SCAN_LIMIT_MS = 30_000;
+
+// Has Harbor look for new videos in the movies folder, and waits for it.
+export async function scanMovies(): Promise<void> {
+  const { baseUrl, headers } = await getAccess();
+  const res = await fetchWithTimeout(`${baseUrl}/api/movies/index`, { method: "POST", headers }, REQUEST_TIMEOUT_MS);
+  if (!res.ok && res.status !== 409) return; // 409: it is looking already
+  const start = Date.now();
+  while (Date.now() - start < SCAN_LIMIT_MS) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const { status } = await (await harborGet("/api/movies/index/status")).json();
+    if (status !== "running") return;
+  }
+}
+
+const PREPARE_TIMEOUT_MS = 45_000;
+
+// Returns an address the iPhone can play a movie or episode from, once Harbor has it in a
+// form that iPhones play. Returns null when cancelled.
+export async function prepareVideo(id: number, cancelled: () => boolean): Promise<string | null> {
+  while (!cancelled()) {
+    const { baseUrl, headers } = await getAccess();
+    const res = await fetchWithTimeout(`${baseUrl}/api/movies/${id}/play`, { method: "POST", headers }, PREPARE_TIMEOUT_MS);
+    if (res.status === 202) continue; // not ready yet; Harbor waited before answering
+    if (!res.ok) throw new HttpError(res.status, await res.text());
+    return baseUrl + (await res.json()).url;
+  }
+  return null;
 }
 
 // Harbor answered, but not with success. The message is Harbor's own.
@@ -251,6 +302,17 @@ export async function checkUploads(
   );
   if (!res.ok) throw new HttpError(res.status, await res.text());
   return (await res.json()).results;
+}
+
+// Whether the library has a file with exactly this content, so it need not be sent.
+export async function hasContent({ baseUrl, headers }: Access, size: number, md5: string): Promise<boolean> {
+  const res = await fetchWithTimeout(
+    `${baseUrl}/api/upload/have`,
+    { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ size, md5 }) },
+    CHECK_TIMEOUT_MS
+  );
+  // An older Harbor does not know this question. Sending the file is always safe.
+  return res.ok && (await res.json()).have === true;
 }
 
 // Streams a file from disk, so even a long video does not have to fit in memory.
@@ -312,8 +374,13 @@ export const previewSource = (access: Access, id: number) =>
 export const streamSource = (access: Access, id: number) =>
   source(access, `/api/stream/${id}`);
 
-export const movieThumbnailSource = (access: Access, id: number) =>
-  source(access, `/api/movies/thumbnail/${id}`, `movie-${id}`);
+// A picture from within a movie or episode.
+export const stillSource = (access: Access, id: number) =>
+  source(access, `/api/movies/thumbnail/${id}`, `still-${id}`);
 
-export const movieStreamSource = (access: Access, id: number) =>
-  source(access, `/api/movies/stream/${id}`);
+export const coverSource = (access: Access, key: string, which: "poster" | "backdrop" | number, version: string) =>
+  source(
+    access,
+    `/api/movies/cover/${encodeURIComponent(key)}?${typeof which === "number" ? `season=${which}` : `kind=${which}`}`,
+    `cover-${key}-${which}-${version}`
+  );

@@ -39,6 +39,7 @@ export default function RootLayout() {
       <Stack screenOptions={{ headerShown: false, contentStyle: styles.root }}>
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="pairing" />
+        <Stack.Screen name="title/[key]" />
       </Stack>
       <ViewerHost />
       <ToastHost />

@@ -8,7 +8,7 @@ The iPhone app for [Harbor](https://github.com/jamesruntas/harbor), a media serv
 - **Viewer:** swipe between photos and videos, zoom, and pull down to close.
 - **Select:** hold a photo or tap Select, then save to the iPhone or delete. Deleted files go to the PC's Recycle Bin.
 - **Upload:** sends new photos and videos to the PC while the app is open, on home Wi-Fi only. It never changes or deletes anything on the phone.
-- **Movies:** streams from the PC.
+- **Movies & TV:** shows by season, with extras and covers. Harbor makes MKV and AVI files playable on the iPhone.
 
 ## Run it
 
@@ -30,6 +30,8 @@ After changing packages, stop Expo and start it with `npx expo start --clear`. O
 | `app/` | The screens: photos, movies, upload and pairing |
 | `components/PhotoGrid.tsx` | The grid: scrolling, pinching and selecting |
 | `components/Viewer.tsx` | Full-screen photos and videos |
+| `app/title/[key].tsx` | A show with its seasons, or a movie |
+| `components/MoviePlayer.tsx` | Plays movies and episodes |
 | `services/HarborClient.ts` | Every call to the server, described in [API.md](API.md) |
 | `services/library.ts` | The list of photos, kept on the phone for when the PC is off |
 | `services/uploader.ts` | The upload |
@@ -44,4 +46,4 @@ After changing packages, stop Expo and start it with `npx expo start --clear`. O
 ## Not done yet
 
 - Uploading in the background, which needs an Apple Developer account
-- MKV movies, which the iPhone can't play
+- Continuing a movie or episode where you stopped

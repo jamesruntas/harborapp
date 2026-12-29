@@ -17,7 +17,7 @@ export default function TabLayout() {
       screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.background } }}
     >
       <Tabs.Screen name="index" options={{ title: "Photos" }} />
-      <Tabs.Screen name="movies" options={{ title: "Movies" }} />
+      <Tabs.Screen name="movies" options={{ title: "Movies & TV" }} />
       <Tabs.Screen name="upload" options={{ title: "Upload", tabBarBadge: left > 0 ? left : undefined }} />
     </Tabs>
   );

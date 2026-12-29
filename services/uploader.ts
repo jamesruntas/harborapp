@@ -8,6 +8,7 @@ import {
   checkUploads,
   forgetAccess,
   getAccess,
+  hasContent,
   HttpError,
   UnauthorizedError,
   uploadFile,
@@ -28,6 +29,7 @@ export type UploadState = {
   phase: "idle" | "checking" | "uploading" | "done" | "waiting" | "noPermission";
   message: string; // why it is waiting
   total: number;
+  added: number; // how many of those are new; the rest changed on the phone
   done: number;
   uploaded: number; // files Harbor did not have yet
   current: string; // file being sent
@@ -41,6 +43,7 @@ const initial: UploadState = {
   phase: "idle",
   message: "",
   total: 0,
+  added: 0,
   done: 0,
   uploaded: 0,
   current: "",
@@ -68,10 +71,10 @@ export function subscribeToUploads(listener: () => void) {
 export const getUploadState = () => state;
 export const useUploadState = () => useSyncExternalStore(subscribeToUploads, getUploadState);
 
-// Photos still to go. Changes far less often than the full state.
+// New photos still to go. Changes far less often than the full state.
 export const useUploadsLeft = () =>
   useSyncExternalStore(subscribeToUploads, () =>
-    state.phase === "uploading" ? state.total - state.done - state.failed.length : 0
+    state.phase === "uploading" ? Math.max(0, state.added - state.done - state.failed.length) : 0
   );
 
 // ── When to run ─────────────────────────────────────────────────────────────
@@ -136,6 +139,8 @@ const PAGE_SIZE = 500;
 const SAVE_EVERY_MS = 5000;
 const MAX_FAILURES_IN_A_ROW = 5;
 const ICLOUD_TIMEOUT_MS = 10 * 60_000;
+// Bigger files are not compared first: iOS reads them into memory for it.
+const COMPARE_MAX_BYTES = 50 * 1024 * 1024;
 
 const takenAt = (a: MediaLibrary.Asset) =>
   Math.round(a.creationTime || a.modificationTime || Date.now());
@@ -170,7 +175,10 @@ async function run() {
       return;
     }
 
-    set({ phase: "uploading", total: queue.length });
+    // New ones first. iOS sometimes changes the date of many photos at once, and those
+    // are mostly just compared.
+    queue.sort((a, b) => Number(b.isNew) - Number(a.isNew));
+    set({ phase: "uploading", total: queue.length, added: queue.filter((i) => i.isNew).length });
     // The upload stops when the screen locks, so keep it on.
     await activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
     try {
@@ -275,7 +283,9 @@ async function sendItem({ asset, isNew }: QueueItem) {
   if (asset.mediaSubtypes?.includes("highFrameRate")) return;
   const current = await fileFor(photo, AssetUriVersion.CURRENT);
   if (current !== original) {
-    await sendFile(current, `${stem}_edit${extension(current)}`, taken);
+    const name = `${stem}_edit${extension(current)}`;
+    if (!isNew && (await isInLibrary(current, name))) return;
+    await sendFile(current, name, taken);
   }
 }
 
@@ -292,6 +302,20 @@ async function fileFor(photo: Asset, version: AssetUriVersion): Promise<string> 
     return uri.split("#")[0];
   } finally {
     clearTimeout(timer);
+  }
+}
+
+// Most photos whose date changed were not edited, so Harbor has the same file already.
+async function isInLibrary(uri: string, name: string): Promise<boolean> {
+  set({ current: name, sent: 0 });
+  try {
+    const { size } = (await FileSystem.getInfoAsync(uri)) as { size?: number };
+    if (!size || size > COMPARE_MAX_BYTES) return false;
+    const { md5 } = (await FileSystem.getInfoAsync(uri, { md5: true })) as { md5?: string };
+    return !!md5 && (await hasContent(await homeAccess(), size, md5));
+  } catch (e) {
+    if (e instanceof Waiting) throw e;
+    return false; // send it: Harbor compares it on arrival
   }
 }
 

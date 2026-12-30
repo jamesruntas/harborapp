@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -32,13 +32,17 @@ export default function PairingScreen() {
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [mode, setMode] = useState<Mode>("qr");
-  const [scanned, setScanned] = useState(false);
+  // The camera reports the same code many times a second, also before the screen is drawn
+  // again. It counts once, until the message about it is closed.
+  const scanning = useRef(true);
   const [loading, setLoading] = useState(false);
 
   // Manual entry fields
   const [lanUrl, setLanUrl] = useState("");
   const [tailscaleUrl, setTailscaleUrl] = useState("");
   const [token, setToken] = useState("");
+
+  const scanAgain = { text: "OK", onPress: () => { scanning.current = true; } };
 
   async function handlePairing(data: PairingData) {
     setLoading(true);
@@ -51,29 +55,29 @@ export default function PairingScreen() {
       else router.replace("/(tabs)");
     } catch (e) {
       if (e instanceof UnauthorizedError) {
-        Alert.alert("Wrong token", "Harbor didn't accept that API token. Copy it again from Settings on your PC.");
+        Alert.alert("Wrong token", "Harbor didn't accept that API token. Copy it again from Settings on your PC.", [scanAgain]);
       } else {
         Alert.alert(
           "Can't reach Harbor",
-          "Check that Harbor is open on your PC and that both devices are on the same Wi-Fi or both connected to Tailscale."
+          "Check that Harbor is open on your PC and that both devices are on the same Wi-Fi or both connected to Tailscale.",
+          [scanAgain]
         );
       }
-      setScanned(false);
     } finally {
       setLoading(false);
     }
   }
 
   function handleQrScan({ data }: { data: string }) {
-    if (scanned || loading) return;
-    setScanned(true);
+    if (!scanning.current) return;
+    scanning.current = false;
     try {
       const parsed: PairingData = JSON.parse(data);
       if (!parsed.lan_url || !parsed.token) throw new Error("Invalid QR");
       handlePairing(parsed);
     } catch {
       Alert.alert("Invalid QR code", "This doesn't look like a Harbor pairing code.", [
-        { text: "Try again", onPress: () => setScanned(false) },
+        { ...scanAgain, text: "Try again" },
       ]);
     }
   }
@@ -143,7 +147,7 @@ export default function PairingScreen() {
               style={styles.camera}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
-              onBarcodeScanned={scanned ? undefined : handleQrScan}
+              onBarcodeScanned={handleQrScan}
             />
           )}
           <Text style={styles.hint}>
